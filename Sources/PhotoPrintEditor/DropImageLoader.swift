@@ -6,7 +6,7 @@ struct DroppedImagePayload: @unchecked Sendable {
     let suggestedName: String
 }
 
-private final class ItemProviderBox: @unchecked Sendable {
+final class ItemProviderBox: @unchecked Sendable {
     let provider: NSItemProvider
 
     init(_ provider: NSItemProvider) {
@@ -14,12 +14,40 @@ private final class ItemProviderBox: @unchecked Sendable {
     }
 }
 
+private final class LoadCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var callback: (@Sendable (Result<DroppedImagePayload, Error>) -> Void)?
+    init(_ callback: @escaping @Sendable (Result<DroppedImagePayload, Error>) -> Void) { self.callback = callback }
+    func finish(_ result: Result<DroppedImagePayload, Error>) {
+        lock.lock()
+        let callback = self.callback
+        self.callback = nil
+        lock.unlock()
+        callback?(result)
+    }
+}
+
 enum DropImageLoader {
+    static func loadAsync(from box: ItemProviderBox) async throws -> DroppedImagePayload {
+        try await withCheckedThrowingContinuation { continuation in
+            load(from: box.provider) { result in continuation.resume(with: result) }
+        }
+    }
+
     static let acceptedTypes: [UTType] = [
         .fileURL, .image, .jpeg, .png, .heic, .tiff, .bmp, .gif
     ]
 
     static func load(
+        from provider: NSItemProvider,
+        completion: @escaping @Sendable (Result<DroppedImagePayload, Error>) -> Void
+    ) {
+        let gate = LoadCompletion(completion)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30) { gate.finish(.failure(DropError.cannotReadImage)) }
+        loadRepresentation(from: provider) { result in gate.finish(result) }
+    }
+
+    private static func loadRepresentation(
         from provider: NSItemProvider,
         completion: @escaping @Sendable (Result<DroppedImagePayload, Error>) -> Void
     ) {
@@ -29,7 +57,8 @@ enum DropImageLoader {
             provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
                 if let data,
                    let url = URL(dataRepresentation: data, relativeTo: nil),
-                   let imageData = try? Data(contentsOf: url) {
+                   url.isFileURL,
+                   let imageData = try? ImageLimits.readFile(url) {
                     completion(.success(DroppedImagePayload(
                         data: imageData,
                         suggestedName: url.lastPathComponent
@@ -64,14 +93,14 @@ enum DropImageLoader {
         }
 
         provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, _ in
-            if let url, let data = try? Data(contentsOf: url) {
+            if let url, url.isFileURL, let data = try? ImageLimits.readFile(url) {
                 let name = suggestedName ?? url.lastPathComponent
                 completion(.success(DroppedImagePayload(data: data, suggestedName: name)))
                 return
             }
 
             box.provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in
-                guard let data else {
+                guard let data, data.count <= ImageLimits.maximumBytes else {
                     completion(.failure(DropError.cannotReadImage))
                     return
                 }

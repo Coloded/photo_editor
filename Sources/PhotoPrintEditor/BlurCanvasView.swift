@@ -58,6 +58,12 @@ final class BlurImageView: NSView {
 
         guard let image else { return }
         let rect = imageRect(for: image)
+        let page = pageRect(for: image)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(rect: page).addClip()
+        NSColor.white.setFill()
+        page.fill()
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
 
         if let context = NSGraphicsContext.current?.cgContext {
@@ -149,7 +155,7 @@ final class BlurImageView: NSView {
     private func paint(at point: CGPoint) {
         guard let image, let model else { return }
         let rect = imageRect(for: image)
-        guard rect.contains(point) else { return }
+        guard rect.contains(point), pageRect(for: image).contains(point) else { return }
 
         if let lastPaintPoint {
             let distance = hypot(point.x - lastPaintPoint.x, point.y - lastPaintPoint.y)
@@ -167,23 +173,22 @@ final class BlurImageView: NSView {
     private func normalizedPoint(for point: CGPoint) -> CGPoint? {
         guard let image else { return nil }
         let rect = imageRect(for: image)
-        guard rect.contains(point) else { return nil }
+        guard rect.contains(point), pageRect(for: image).contains(point) else { return nil }
         return CGPoint(
             x: min(max((point.x - rect.minX) / rect.width, 0), 1),
             y: min(max((rect.maxY - point.y) / rect.height, 0), 1)
         )
     }
 
+    private func pageRect(for image: NSImage) -> CGRect {
+        let size = model?.validatedOutputSize ?? image.size
+        let scale = min(bounds.width / size.width, bounds.height / size.height)
+        let width = size.width * scale, height = size.height * scale
+        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+    }
+
     private func imageRect(for image: NSImage) -> CGRect {
-        let imageRatio = image.size.width / image.size.height
-        let viewRatio = bounds.width / max(bounds.height, 1)
-        if imageRatio > viewRatio {
-            let height = bounds.width / imageRatio
-            return CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
-        } else {
-            let width = bounds.height * imageRatio
-            return CGRect(x: (bounds.width - width) / 2, y: 0, width: width, height: bounds.height)
-        }
+        PrintGeometry.imageRect(source: image.size, page: pageRect(for: image), mode: model?.resizeMode ?? .fill)
     }
 
     private func brushDiameter(in imageRect: CGRect) -> CGFloat {

@@ -18,6 +18,7 @@ let package = Package(
                 .product(name: "Sparkle", package: "Sparkle")
             ],
             path: "Sources/PhotoPrintEditor"
-        )
+        ),
+        .testTarget(name: "PhotoPrintEditorTests", dependencies: ["PhotoPrintEditor"])
     ]
 )

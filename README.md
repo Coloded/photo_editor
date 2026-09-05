@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.5-0A84FF">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.5.1-0A84FF">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white">
   <img alt="Architecture" src="https://img.shields.io/badge/architecture-arm64-34C759">
@@ -111,7 +111,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.5-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
+The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.5.1-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
 
 Optional commands:
 
@@ -236,7 +236,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.5-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
+Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.5.1-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
 
 Дополнительные команды:
 
@@ -285,3 +285,27 @@ photo_editor/
 ├── Package.swift               Swift Package Manager manifest
 └── README.md                   English and Russian documentation
 ```
+
+
+## Stable maintenance version 1.5.1 / Исправления основной версии
+
+This source tree is based on stable 1.5 and does not include experimental Vision people removal.
+Build locally with `./scripts/build-app.sh --no-install`. This creates version 1.5.1 (build 9) without replacing the installed application. The signed stable update feed and archive are prepared for 1.5.1, using the existing update key and download URL.
+
+Эта версия основана на stable 1.5 и не включает пробник удаления людей через Vision. Команда `./scripts/build-app.sh --no-install` создаёт приложение и DMG 1.5.1 (build 9), не заменяя установленную программу. Подписанная лента и архив обновления подготовлены для 1.5.1 с прежним ключом и адресом загрузки.
+
+Changes / Изменения:
+- Editor and mosaic state survives switching modes / состояние обоих режимов сохраняется при переключении.
+- Validated print sizes and accurate crop/margin preview / проверка размеров и предпросмотр обрезки и полей.
+- Ordered asynchronous image imports; Clear invalidates pending imports / упорядоченный импорт, очистка отменяет ожидающие результаты.
+- Free layouts survive adding images; page changes keep frames inside the sheet / добавление фото сохраняет свободную раскладку, смена бумаги сохраняет доступность элементов.
+- Grid gaps shrink with an explicit notice if needed / при нехватке места интервал уменьшается с объяснением.
+- Screen and export share image stacking order / одинаковый порядок наложения на экране и в файле.
+- PDF embeds source images directly; DPI limits apply to raster export / PDF собирается из исходных изображений, ограничение DPI относится к растровому экспорту.
+- Background export and atomic file replacement / фоновый экспорт и замена файла только после успешной записи.
+- Full-resolution blur is replayed in bounded batches at export / полноразмерное размытие применяется ограниченными группами при экспорте.
+- Imports accept local regular files up to 256 MiB and 100 MP; a mosaic is limited to 200 images and 250 MP total / лимиты импорта: локальные обычные файлы до 256 МиБ и 100 Мп, мозаика до 200 фото и 250 Мп суммарно.
+
+Regression tests / Проверки: `zsh scripts/test.sh` (macOS 14+ for Swift Testing; the release application targets macOS 13+). No Xcode installation is required when the selected Command Line Tools include Swift Testing. Tests use generated images and temporary files, without modifying user photographs.
+
+The release workflow verifies Ed25519 signatures with the public application key and checks feed version/build and release tag. Preparing a new signed update still requires the owner's private key; the build does not publish or sign update feeds automatically.

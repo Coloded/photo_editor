@@ -45,8 +45,21 @@ if ! "$SPARKLE_TOOLS/generate_keys" --account "$KEY_ACCOUNT" -p >/dev/null 2>&1;
         "Создайте его командой: $SPARKLE_TOOLS/generate_keys --account $KEY_ACCOUNT"
 fi
 
+mkdir "$PROJECT_DIR/.build/prepare-update.lock" 2>/dev/null || die "Другая подготовка обновления уже выполняется."
+trap 'rmdir "$PROJECT_DIR/.build/prepare-update.lock" 2>/dev/null || true' EXIT
 TEMP_DIR="$(mktemp -d "$PROJECT_DIR/.build/update-feed.XXXXXX")"
+PUBLISH_STARTED=false
+PUBLISH_DONE=false
+NEW_DMG=""
+NEW_FEED=""
 cleanup() {
+    if [[ "$PUBLISH_STARTED" == true && "$PUBLISH_DONE" != true ]]; then
+        if [[ -f "$TEMP_DIR/previous.dmg" ]]; then cp "$TEMP_DIR/previous.dmg" "$STABLE_DMG"; else rm -f -- "$STABLE_DMG"; fi
+        if [[ -f "$TEMP_DIR/previous.xml" ]]; then cp "$TEMP_DIR/previous.xml" "$APPCAST_PATH"; else rm -f -- "$APPCAST_PATH"; fi
+    fi
+    [[ -z "$NEW_DMG" ]] || rm -f -- "$NEW_DMG"
+    [[ -z "$NEW_FEED" ]] || rm -f -- "$NEW_FEED"
+    rmdir "$PROJECT_DIR/.build/prepare-update.lock" 2>/dev/null || true
     [[ -d "$TEMP_DIR" ]] && rm -rf -- "$TEMP_DIR"
 }
 trap cleanup EXIT
@@ -70,9 +83,21 @@ print -- "▶ Создание подписанной ленты обновле�
     --verify \
     "$TEMP_DIR/appcast.xml"
 
-cp "$TEMP_DIR/Photo_Editor-stable.dmg" "$STABLE_DMG"
-cp "$TEMP_DIR/appcast.xml" "$APPCAST_PATH"
-hdiutil verify "$STABLE_DMG" >/dev/null
+SDK_PATH="$(cat "$PROJECT_DIR/.build/selected-sdk.txt")"
+env CLANG_MODULE_CACHE_PATH="$PROJECT_DIR/.build/ModuleCache" swiftc -sdk "$SDK_PATH" \
+    "$PROJECT_DIR/scripts/verify-update.swift" -o "$TEMP_DIR/verify-update"
+"$TEMP_DIR/verify-update" "$TEMP_DIR/appcast.xml" "$TEMP_DIR/Photo_Editor-stable.dmg" "$APP_PATH/Contents/Info.plist"
+hdiutil verify "$TEMP_DIR/Photo_Editor-stable.dmg" >/dev/null
+[[ ! -f "$STABLE_DMG" ]] || cp "$STABLE_DMG" "$TEMP_DIR/previous.dmg"
+[[ ! -f "$APPCAST_PATH" ]] || cp "$APPCAST_PATH" "$TEMP_DIR/previous.xml"
+NEW_DMG="$(mktemp "$RELEASES_DIR/.stable.XXXXXX")"
+NEW_FEED="$(mktemp "$UPDATES_DIR/.appcast.XXXXXX")"
+cp "$TEMP_DIR/Photo_Editor-stable.dmg" "$NEW_DMG"
+cp "$TEMP_DIR/appcast.xml" "$NEW_FEED"
+PUBLISH_STARTED=true
+mv -f "$NEW_DMG" "$STABLE_DMG"
+mv -f "$NEW_FEED" "$APPCAST_PATH"
+PUBLISH_DONE=true
 
 print -- "✓ Stable DMG: $STABLE_DMG"
 print -- "✓ Подписанный appcast: $APPCAST_PATH"

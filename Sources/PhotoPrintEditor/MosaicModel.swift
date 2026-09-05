@@ -86,13 +86,6 @@ final class MosaicModel: ObservableObject {
     )
     @Published var isDropTargeted = false
 
-    private let ciContext: CIContext = {
-        if let device = MTLCreateSystemDefaultDevice() {
-            return CIContext(mtlDevice: device, options: [.cacheIntermediates: true, .name: "Мозаика Metal"])
-        }
-        return CIContext(options: [.cacheIntermediates: true])
-    }()
-
     var selectedPaper: PaperPreset {
         PaperPreset.all.first(where: { $0.id == paperPresetID }) ?? PaperPreset.all[2]
     }
@@ -104,15 +97,23 @@ final class MosaicModel: ObservableObject {
             : CGSize(width: paper.widthMM, height: paper.heightMM)
     }
 
-    var outputPixelSize: CGSize {
-        CGSize(
-            width: max(1, (paperSizeMM.width / 25.4 * CGFloat(dpi)).rounded()),
-            height: max(1, (paperSizeMM.height / 25.4 * CGFloat(dpi)).rounded())
-        )
-    }
+    @Published private(set) var isExporting = false
+    @Published private(set) var pendingImports = 0
+    private var importGeneration = UUID()
+    private var importTask: Task<Void, Never>?
 
+    var validRasterSize: CGSize? {
+        PrintDimensions.pixels(widthInches: paperSizeMM.width / 25.4, heightInches: paperSizeMM.height / 25.4,
+                               dpi: dpi, maximumSide: 40_000, maximumPixels: 220_000_000)
+    }
+    var outputPixelSize: CGSize { validRasterSize ?? .zero }
+    var canSave: Bool { !items.isEmpty && pendingImports == 0 && !isExporting && (exportFormat == .pdf || validRasterSize != nil) }
     var outputDescription: String {
-        "\(Int(outputPixelSize.width)) × \(Int(outputPixelSize.height)) px · \(dpi) DPI"
+        if exportFormat == .pdf {
+            return "PDF · \(Int(paperSizeMM.width)) × \(Int(paperSizeMM.height)) " + localized("мм · оригиналы", "mm · original images")
+        }
+        guard let size = validRasterSize else { return localized("Уменьшите DPI для этого листа", "Reduce DPI for this sheet") }
+        return "\(Int(size.width)) × \(Int(size.height)) px · \(dpi) DPI"
     }
 
     var selectedItemName: String? {
@@ -122,7 +123,9 @@ final class MosaicModel: ObservableObject {
     }
 
     var estimatedFileSizeText: String {
-        let pixels = Double(outputPixelSize.width * outputPixelSize.height)
+        let pixels = exportFormat == .pdf
+            ? items.reduce(0.0) { $0 + Double($1.cgImage.width) * Double($1.cgImage.height) }
+            : Double(outputPixelSize.width * outputPixelSize.height)
         let bytesPerPixel: Double
         switch exportFormat {
         case .pdf: bytesPerPixel = 0.7
@@ -142,73 +145,60 @@ final class MosaicModel: ObservableObject {
     }
 
     func loadImages(from urls: [URL]) {
-        var added = 0
-        for url in urls where url.isFileURL {
-            guard let loaded = loadOrientedImage(from: url) else { continue }
-            items.append(MosaicItem(
-                sourceURL: url,
-                image: loaded.nsImage,
-                cgImage: loaded.cgImage,
-                frameMM: CGRect(x: marginMM, y: marginMM, width: 40, height: 40)
-            ))
-            added += 1
-        }
-        if added > 0 {
-            arrangeGrid()
-            statusMessage = localized("Добавлено фотографий", "Photos added") +
-                ": \(added). " + localized("Всего", "Total") + ": \(items.count)"
-        } else {
-            statusMessage = localized("Не удалось открыть выбранные изображения", "Could not open selected images")
-            NSSound.beep()
+        enqueueImport(urls.map { .file($0) })
+    }
+
+    func loadImages(from providers: [NSItemProvider]) {
+        enqueueImport(providers.map { .provider(ItemProviderBox($0)) })
+    }
+
+    private func enqueueImport(_ inputs: [MosaicImportInput]) {
+        guard !isExporting, !inputs.isEmpty else { return }
+        let generation = importGeneration
+        let previous = importTask
+        pendingImports += 1
+        statusMessage = localized("Загрузка фотографий…", "Loading photos…")
+        importTask = Task {
+            await previous?.value
+            guard generation == importGeneration, !Task.isCancelled else { return }
+            var added = 0, failed = 0
+            for input in inputs {
+                guard generation == importGeneration, !Task.isCancelled else { return }
+                if items.count >= ImageLimits.mosaicItems { failed += 1; continue }
+                do {
+                    let loaded: ImportedImage
+                    switch input {
+                    case .file(let url): loaded = try await ImageDecoder.shared.file(url, previewSize: 512)
+                    case .provider(let box):
+                        let payload = try await DropImageLoader.loadAsync(from: box)
+                        guard generation == importGeneration, !Task.isCancelled else { return }
+                        loaded = try await ImageDecoder.shared.decode(payload.data, url: URL(fileURLWithPath: payload.suggestedName), previewSize: 512)
+                    }
+                    guard generation == importGeneration, !Task.isCancelled else { return }
+                    try appendImage(loaded)
+                    added += 1
+                } catch {
+                    failed += 1
+                    AppLog.failure("import mosaic", error)
+                }
+            }
+            guard generation == importGeneration else { return }
+            pendingImports -= 1
+            statusMessage = localized("Добавлено: \(added), пропущено: \(failed)", "Added: \(added), skipped: \(failed)")
+            if failed > 0 { NSSound.beep() }
         }
     }
 
-    func addDroppedImage(data: Data, suggestedName: String) {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let loaded = loadOrientedImage(
-                from: source,
-                displayURL: URL(fileURLWithPath: suggestedName)
-              ) else {
-            statusMessage = localized(
-                "Не удалось получить изображение из приложения «Фото»",
-                "Could not get the image from Photos"
-            )
-            NSSound.beep()
-            return
-        }
-        items.append(MosaicItem(
-            sourceURL: URL(fileURLWithPath: suggestedName),
-            image: loaded.nsImage,
-            cgImage: loaded.cgImage,
-            frameMM: CGRect(x: marginMM, y: marginMM, width: 40, height: 40)
-        ))
-        arrangeGrid()
-        statusMessage = localized("Добавлено из приложения «Фото». Всего", "Added from Photos. Total") +
-            ": \(items.count)"
-    }
-
-    func addPastedImage(data: Data, suggestedName: String) {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let loaded = loadOrientedImage(
-                from: source,
-                displayURL: URL(fileURLWithPath: suggestedName)
-              ) else {
-            statusMessage = localized(
-                "Буфер обмена не содержит поддерживаемого изображения",
-                "The clipboard does not contain a supported image"
-            )
-            NSSound.beep()
-            return
-        }
-        items.append(MosaicItem(
-            sourceURL: URL(fileURLWithPath: suggestedName),
-            image: loaded.nsImage,
-            cgImage: loaded.cgImage,
-            frameMM: CGRect(x: marginMM, y: marginMM, width: 40, height: 40)
-        ))
-        arrangeGrid()
-        statusMessage = localized("Вставлено из буфера обмена. Всего", "Pasted from clipboard. Total") +
-            ": \(items.count)"
+    func appendImage(_ loaded: ImportedImage) throws {
+        let pixels = items.reduce(0) { $0 + $1.cgImage.width * $1.cgImage.height }
+        guard items.count < ImageLimits.mosaicItems,
+              pixels + loaded.image.width * loaded.image.height <= ImageLimits.mosaicPixels else { throw ImageImportError.tooLarge }
+        let ratio = CGFloat(loaded.image.width) / CGFloat(loaded.image.height)
+        let frame = MosaicGeometry.constrained(CGRect(x: marginMM, y: marginMM, width: 40, height: 40 / ratio), to: paperSizeMM)
+        items.append(MosaicItem(sourceURL: loaded.url,
+                                image: NSImage(cgImage: loaded.preview, size: NSSize(width: loaded.preview.width, height: loaded.preview.height)),
+                                cgImage: loaded.image, frameMM: frame))
+        if layoutMode == .grid { arrangeGrid() }
     }
 
     func removeSelected() {
@@ -301,7 +291,7 @@ final class MosaicModel: ObservableObject {
 
         var queue: [UUID] = [selectedID]
         var iterations = 0
-        let iterationLimit = max(20, items.count * items.count * 3)
+        let iterationLimit = min(200, max(20, items.count * 3))
 
         while !queue.isEmpty && iterations < iterationLimit {
             iterations += 1
@@ -377,45 +367,47 @@ final class MosaicModel: ObservableObject {
     }
 
     func removeAll() {
+        importGeneration = UUID()
+        importTask?.cancel()
+        importTask = nil
+        pendingImports = 0
         items.removeAll()
         selectedItemID = nil
         statusMessage = localized("Лист очищен", "Sheet cleared")
     }
 
+    private var gridMetrics: (columns: Int, rows: Int, margin: CGFloat, gap: CGFloat) {
+        let count = max(1, items.count)
+        let paper = paperSizeMM
+        let columns = max(1, Int(ceil(sqrt(Double(count) * Double(paper.width / paper.height)))))
+        let rows = max(1, Int(ceil(Double(count) / Double(columns))))
+        let margin = min(max(0, marginMM), min(paper.width, paper.height) * 0.45)
+        let maxGapX = columns > 1 ? max(0, (paper.width - 2 * margin - CGFloat(columns)) / CGFloat(columns - 1)) : gapMM
+        let maxGapY = rows > 1 ? max(0, (paper.height - 2 * margin - CGFloat(rows)) / CGFloat(rows - 1)) : gapMM
+        return (columns, rows, margin, max(0, min(gapMM, maxGapX, maxGapY)))
+    }
+
+    var gridNotice: String? {
+        let actual = gridMetrics.gap
+        guard !items.isEmpty, layoutMode == .grid, actual + 0.01 < gapMM else { return nil }
+        return localized("Интервал уменьшен до \(Double(actual).formatted(.number.precision(.fractionLength(0...1)))) мм, чтобы фото поместились",
+                         "Gap reduced to \(Double(actual).formatted(.number.precision(.fractionLength(0...1)))) mm to fit all photos")
+    }
+
     func arrangeGrid() {
         guard !items.isEmpty else { return }
-        let count = items.count
         let paper = paperSizeMM
-        let ratio = Double(paper.width / paper.height)
-        let columns = max(1, Int(ceil(sqrt(Double(count) * ratio))))
-        let rows = max(1, Int(ceil(Double(count) / Double(columns))))
-        let usableWidth = max(10, paper.width - marginMM * 2 - gapMM * CGFloat(columns - 1))
-        let usableHeight = max(10, paper.height - marginMM * 2 - gapMM * CGFloat(rows - 1))
-        let cellWidth = usableWidth / CGFloat(columns)
-        let cellHeight = usableHeight / CGFloat(rows)
-
+        let (columns, rows, margin, gap) = gridMetrics
+        let cellWidth = (paper.width - margin * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let cellHeight = (paper.height - margin * 2 - gap * CGFloat(rows - 1)) / CGFloat(rows)
         for index in items.indices {
-            let column = index % columns
-            let row = index / columns
-            let imageRatio = CGFloat(items[index].cgImage.width) / CGFloat(items[index].cgImage.height)
-            let cellRatio = cellWidth / cellHeight
-            let fittedWidth: CGFloat
-            let fittedHeight: CGFloat
-            if imageRatio > cellRatio {
-                fittedWidth = cellWidth
-                fittedHeight = cellWidth / imageRatio
-            } else {
-                fittedHeight = cellHeight
-                fittedWidth = cellHeight * imageRatio
-            }
-            let cellX = marginMM + CGFloat(column) * (cellWidth + gapMM)
-            let cellY = marginMM + CGFloat(row) * (cellHeight + gapMM)
+            let ratio = CGFloat(items[index].cgImage.width) / CGFloat(items[index].cgImage.height)
+            let width = min(cellWidth, cellHeight * ratio)
+            let height = width / ratio
             items[index].frameMM = CGRect(
-                x: cellX + (cellWidth - fittedWidth) / 2,
-                y: cellY + (cellHeight - fittedHeight) / 2,
-                width: fittedWidth,
-                height: fittedHeight
-            )
+                x: margin + CGFloat(index % columns) * (cellWidth + gap) + (cellWidth - width) / 2,
+                y: margin + CGFloat(index / columns) * (cellHeight + gap) + (cellHeight - height) / 2,
+                width: width, height: height)
         }
     }
 
@@ -440,146 +432,109 @@ final class MosaicModel: ObservableObject {
 
     func paperSettingsChanged() {
         if layoutMode == .grid { arrangeGrid() }
+        else {
+            for index in items.indices { items[index].frameMM = MosaicGeometry.constrained(items[index].frameMM, to: paperSizeMM) }
+        }
     }
 
     func save() {
-        guard !items.isEmpty else {
-            statusMessage = localized("Добавьте фотографии на лист", "Add photos to the sheet")
-            NSSound.beep()
-            return
-        }
-
+        guard canSave else { return }
         let panel = NSSavePanel()
         panel.title = localized("Сохранить лист мозаики", "Save mosaic sheet")
-        panel.prompt = localized("Сохранить", "Save")
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [exportFormat.contentType]
         panel.nameFieldStringValue = "mosaic_\(paperPresetID.uppercased()).\(exportFormat.fileExtension)"
-        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
-        let url = selectedURL.deletingPathExtension().appendingPathExtension(exportFormat.fileExtension)
-
-        do {
-            let rendered = try renderSheet()
-            switch exportFormat {
-            case .pdf:
-                try writePDF(rendered, to: url)
-            case .jpeg, .png:
-                try writeRaster(rendered, to: url)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                try await export(to: url)
+                statusMessage = localized("Сохранено", "Saved") + ": \(url.lastPathComponent)"
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch {
+                statusMessage = error.localizedDescription
+                AppLog.failure("export mosaic", error)
+                NSSound.beep()
             }
-            statusMessage = localized("Сохранено", "Saved") + ": \(url.lastPathComponent)"
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } catch {
-            statusMessage = localized("Ошибка сохранения", "Save error") + ": \(error.localizedDescription)"
-            NSSound.beep()
         }
     }
 
-    private func loadOrientedImage(from url: URL) -> (cgImage: CGImage, nsImage: NSImage)? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return loadOrientedImage(from: source, displayURL: url)
+    func export(to url: URL) async throws {
+        guard canSave else { throw ExportError.invalidSize }
+        isExporting = true
+        defer { isExporting = false }
+        statusMessage = localized("Сохранение…", "Saving…")
+        let snapshot = MosaicExportSnapshot(items: items.map { .init(image: $0.cgImage, frame: $0.frameMM) },
+                                            paper: paperSizeMM, pixels: validRasterSize,
+                                            format: exportFormat, dpi: dpi, quality: jpegQuality)
+        try await Task.detached(priority: .userInitiated) { try snapshot.write(to: url) }.value
     }
+}
 
-    private func loadOrientedImage(
-        from source: CGImageSource,
-        displayURL: URL
-    ) -> (cgImage: CGImage, nsImage: NSImage)? {
-        guard let input = CGImageSourceCreateImageAtIndex(
-                source,
-                0,
-                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-              ) else { return nil }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.int32Value ?? 1
-        var ciImage = CIImage(cgImage: input).oriented(forExifOrientation: orientation)
-        ciImage = ciImage.transformed(
-            by: CGAffineTransform(translationX: -ciImage.extent.minX, y: -ciImage.extent.minY)
-        )
-        guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return nil }
-        let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        return (cgImage, nsImage)
+private enum MosaicImportInput: Sendable {
+    case file(URL)
+    case provider(ItemProviderBox)
+}
+
+enum MosaicGeometry {
+    static func constrained(_ frame: CGRect, to paper: CGSize) -> CGRect {
+        guard frame.width.isFinite, frame.height.isFinite, frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.width > 0, frame.height > 0 else { return CGRect(x: 0, y: 0, width: 10, height: 10) }
+        let factor = min(1, paper.width / frame.width, paper.height / frame.height)
+        let width = frame.width * factor, height = frame.height * factor
+        return CGRect(x: min(max(0, frame.minX), paper.width - width),
+                      y: min(max(0, frame.minY), paper.height - height), width: width, height: height)
     }
+}
 
-    private func renderSheet() throws -> CGImage {
-        let targetWidth = Int(outputPixelSize.width)
-        let targetHeight = Int(outputPixelSize.height)
-        guard targetWidth <= 40_000, targetHeight <= 40_000,
-              targetWidth * targetHeight <= 220_000_000,
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil,
-                width: targetWidth,
-                height: targetHeight,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { throw ExportError.invalidSize }
+struct MosaicExportSnapshot: @unchecked Sendable {
+    struct Item { let image: CGImage; let frame: CGRect }
+    let items: [Item]
+    let paper: CGSize
+    let pixels: CGSize?
+    let format: MosaicExportFormat
+    let dpi: Int
+    let quality: Double
 
-        context.setFillColor(NSColor.white.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+    func draw(in context: CGContext, size: CGSize) {
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(origin: .zero, size: size))
         context.interpolationQuality = .high
-        let scaleX = CGFloat(targetWidth) / paperSizeMM.width
-        let scaleY = CGFloat(targetHeight) / paperSizeMM.height
-
+        let sx = size.width / paper.width, sy = size.height / paper.height
         for item in items {
-            let frame = CGRect(
-                x: item.frameMM.minX * scaleX,
-                y: CGFloat(targetHeight) - item.frameMM.maxY * scaleY,
-                width: item.frameMM.width * scaleX,
-                height: item.frameMM.height * scaleY
-            )
+            let frame = CGRect(x: item.frame.minX * sx, y: size.height - item.frame.maxY * sy,
+                               width: item.frame.width * sx, height: item.frame.height * sy)
+            guard frame.width > 0, frame.height > 0 else { continue }
+            let scale = min(frame.width / CGFloat(item.image.width), frame.height / CGFloat(item.image.height))
+            let width = CGFloat(item.image.width) * scale, height = CGFloat(item.image.height) * scale
             context.saveGState()
             context.clip(to: frame)
-            let imageRatio = CGFloat(item.cgImage.width) / CGFloat(item.cgImage.height)
-            let frameRatio = frame.width / frame.height
-            let drawRect: CGRect
-            if imageRatio > frameRatio {
-                let height = frame.width / imageRatio
-                drawRect = CGRect(x: frame.minX, y: frame.midY - height / 2, width: frame.width, height: height)
-            } else {
-                let width = frame.height * imageRatio
-                drawRect = CGRect(x: frame.midX - width / 2, y: frame.minY, width: width, height: frame.height)
-            }
-            context.draw(item.cgImage, in: drawRect)
+            context.draw(item.image, in: CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height))
             context.restoreGState()
         }
-
-        guard let image = context.makeImage() else { throw ExportError.renderFailed }
-        return image
     }
 
-    private func writeRaster(_ image: CGImage, to url: URL) throws {
-        guard let destination = CGImageDestinationCreateWithURL(
-            url as CFURL,
-            exportFormat.contentType.identifier as CFString,
-            1,
-            nil
-        ) else { throw ExportError.unsupportedFormat }
-        var properties: [CFString: Any] = [
-            kCGImagePropertyDPIWidth: dpi,
-            kCGImagePropertyDPIHeight: dpi
-        ]
-        if exportFormat == .jpeg {
-            properties[kCGImageDestinationLossyCompressionQuality] = jpegQuality
+    func write(to url: URL) throws {
+        try AtomicFileWriter.write(to: url) { temporary in
+            if format == .pdf {
+                let data = NSMutableData()
+                guard let consumer = CGDataConsumer(data: data) else { throw ExportError.writeFailed }
+                var page = CGRect(x: 0, y: 0, width: paper.width / 25.4 * 72, height: paper.height / 25.4 * 72)
+                guard let context = CGContext(consumer: consumer, mediaBox: &page, nil) else { throw ExportError.writeFailed }
+                context.beginPDFPage(nil)
+                draw(in: context, size: page.size)
+                context.endPDFPage()
+                context.closePDF()
+                try (data as Data).write(to: temporary)
+            } else {
+                guard let pixels, let space = CGColorSpace(name: CGColorSpace.sRGB),
+                      let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height),
+                                              bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw ExportError.invalidSize }
+                draw(in: context, size: pixels)
+                guard let image = context.makeImage() else { throw ExportError.renderFailed }
+                try RasterWriter.write(image, to: temporary, type: format.contentType, dpi: dpi,
+                                       quality: format == .jpeg ? quality : nil)
+            }
         }
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw ExportError.writeFailed }
-    }
-
-    private func writePDF(_ image: CGImage, to url: URL) throws {
-        var pageRect = CGRect(
-            x: 0,
-            y: 0,
-            width: paperSizeMM.width / 25.4 * 72,
-            height: paperSizeMM.height / 25.4 * 72
-        )
-        guard let context = CGContext(url as CFURL, mediaBox: &pageRect, nil) else {
-            throw ExportError.writeFailed
-        }
-        context.beginPDFPage(nil)
-        context.interpolationQuality = .high
-        context.draw(image, in: pageRect)
-        context.endPDFPage()
-        context.closePDF()
     }
 }

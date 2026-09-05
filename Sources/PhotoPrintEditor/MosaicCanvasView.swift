@@ -26,7 +26,6 @@ struct MosaicCanvasView: View {
                         },
                         pushNeighbors: { model.pushOverlappingPhotos(awayFrom: itemID) }
                     )
-                    .zIndex(model.selectedItemID == itemID ? 1 : 0)
                 }
             }
             .coordinateSpace(name: "mosaicCanvas")
@@ -117,15 +116,16 @@ private struct MosaicItemView: View {
         DragGesture(minimumDistance: 1, coordinateSpace: .named("mosaicCanvas"))
             .onChanged { value in
                 if resizeStartFrame == nil {
-                    resizeStartFrame = item.frameMM
+                    resizeStartFrame = MosaicGeometry.constrained(item.frameMM, to: paperSizeMM)
+                    item.frameMM = resizeStartFrame!
                     select()
                 }
                 guard let start = resizeStartFrame else { return }
-                let aspect = max(0.05, start.width / start.height)
+                let aspect = start.width / start.height
                 let requestedWidth = max(10, start.width + value.translation.width / scale)
                 let maxWidthByPaper = paperSizeMM.width - start.minX
                 let maxWidthByHeight = (paperSizeMM.height - start.minY) * aspect
-                let newWidth = min(requestedWidth, maxWidthByPaper, maxWidthByHeight)
+                let newWidth = max(0.01, min(requestedWidth, maxWidthByPaper, maxWidthByHeight))
                 item.frameMM.size.width = newWidth
                 item.frameMM.size.height = newWidth / aspect
                 pushNeighbors()

@@ -5,8 +5,8 @@ enum EditorTool: String, CaseIterable, Identifiable {
     case blur = "Размытие"
     case line = "Линия"
     case arrow = "Стрелка"
-    case rectangle = "Квадрат"
-    case ellipse = "Круг"
+    case rectangle = "Прямоугольник"
+    case ellipse = "Эллипс"
 
     var id: String { rawValue }
 
@@ -32,7 +32,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
     }
 }
 
-struct AnnotationColor {
+struct AnnotationColor: Sendable {
     let red: CGFloat
     let green: CGFloat
     let blue: CGFloat
@@ -51,7 +51,7 @@ struct AnnotationColor {
     }
 }
 
-struct PhotoAnnotation: Identifiable {
+struct PhotoAnnotation: Identifiable, Sendable {
     let id = UUID()
     let tool: EditorTool
     let start: CGPoint

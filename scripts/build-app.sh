@@ -6,8 +6,8 @@ SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
 APP_NAME="Photo_Editor"
 EXECUTABLE_NAME="PhotoPrintEditor"
-APP_VERSION="1.5"
-BUILD_NUMBER="8"
+APP_VERSION="1.5.1"
+BUILD_NUMBER="9"
 APP_DIR="$PROJECT_DIR/dist/$APP_NAME.app"
 MODULE_CACHE="$PROJECT_DIR/.build/ModuleCache"
 ARCHIVE_DIR="$PROJECT_DIR/Releases"
@@ -22,8 +22,21 @@ ASSUME_YES=false
 SELECTED_SDK=""
 CURRENT_STAGE="запуск скрипта"
 TEMP_PATHS=()
+BUILD_LOCK_OWNED=false
+INSTALL_STAGING=""
+INSTALL_BACKUP=""
+INSTALL_COMMITTED=false
 
 cleanup_temp_paths() {
+    if [[ -n "$INSTALL_BACKUP" && -e "$INSTALL_BACKUP" && "$INSTALL_COMMITTED" != true ]]; then
+        [[ ! -e "$INSTALL_PATH" ]] || rm -rf -- "$INSTALL_PATH"
+        if ! mv "$INSTALL_BACKUP" "$INSTALL_PATH"; then
+            print -u2 -- "Не удалось восстановить приложение. Резервная копия: $INSTALL_BACKUP"
+            INSTALL_STAGING=""
+        fi
+    fi
+    [[ -z "$INSTALL_STAGING" || ! -d "$INSTALL_STAGING" ]] || rm -rf -- "$INSTALL_STAGING"
+    if [[ "$BUILD_LOCK_OWNED" == true ]]; then rmdir "$PROJECT_DIR/.build/build-app.lock" 2>/dev/null || true; fi
     local temp_path
     for temp_path in "${TEMP_PATHS[@]}"; do
         [[ -e "$temp_path" ]] || continue
@@ -224,7 +237,16 @@ if [[ "$(uname -m)" != "arm64" ]]; then
     warn "Сборка выполняется не на Apple Silicon. Будет создан ARM64-файл, но запустить его на этом Mac нельзя."
 fi
 
+[[ ! -f "$PROJECT_DIR/Sources/PhotoPrintEditor/BackgroundPeopleRemoval.swift" ]] || die \
+    "В stable-исходниках найден эксперимент удаления людей." \
+    "Собирайте beta отдельно от основной версии."
+mkdir -p "$PROJECT_DIR/.build"
+mkdir "$PROJECT_DIR/.build/build-app.lock" 2>/dev/null || die \
+    "Другая сборка уже использует этот проект." \
+    "Дождитесь её завершения. После аварийного завершения проверьте и удалите .build/build-app.lock."
+BUILD_LOCK_OWNED=true
 select_compatible_sdk
+print -r -- "$SELECTED_SDK" > "$PROJECT_DIR/.build/selected-sdk.txt"
 success "Найден совместимый SDK: $SELECTED_SDK"
 success "Swift: $(swift --version 2>&1 | head -n 1)"
 
@@ -378,14 +400,21 @@ if [[ "$INSTALL_APP" == true ]]; then
             "Запустите с --install в терминале либо добавьте --yes."
     fi
     info "Установка в /Applications"
-    if ! ditto "$APP_DIR" "$INSTALL_PATH"; then
+    INSTALL_STAGING="$(mktemp -d "/Applications/.Photo_Editor-install.XXXXXX")"
+    if ! ditto "$APP_DIR" "$INSTALL_STAGING/$APP_NAME.app"; then
         die \
             "Не удалось записать приложение в /Applications." \
             "Проверьте права доступа или скопируйте dist/Photo_Editor.app в папку «Программы» вручную."
     fi
-    codesign --verify --deep --strict "$INSTALL_PATH" || die \
-        "Установленная копия не прошла проверку подписи." \
-        "Удалите её и повторите установку."
+    codesign --verify --deep --strict "$INSTALL_STAGING/$APP_NAME.app" || die \
+        "Подготовленная копия не прошла проверку подписи." \
+        "Существующее приложение не изменено."
+    if [[ -e "$INSTALL_PATH" ]]; then
+        INSTALL_BACKUP="$INSTALL_STAGING/previous.app"
+        mv "$INSTALL_PATH" "$INSTALL_BACKUP" || die "Не удалось сохранить предыдущую версию."
+    fi
+    mv "$INSTALL_STAGING/$APP_NAME.app" "$INSTALL_PATH" || die "Не удалось установить новую версию."
+    INSTALL_COMMITTED=true
     success "Установлено: $INSTALL_PATH"
 fi
 

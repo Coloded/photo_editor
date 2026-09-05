@@ -19,6 +19,8 @@ private enum WorkspaceSection: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @EnvironmentObject private var settings: AppSettings
     @State private var section: WorkspaceSection = .editor
+    @StateObject private var editorModel = EditorModel()
+    @StateObject private var mosaicModel = MosaicModel()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,9 +37,9 @@ struct ContentView: View {
 
             switch section {
             case .editor:
-                SinglePhotoEditorView()
+                SinglePhotoEditorView(model: editorModel)
             case .mosaic:
-                MosaicView()
+                MosaicView(model: mosaicModel)
             }
         }
     }
@@ -45,7 +47,7 @@ struct ContentView: View {
 
 private struct SinglePhotoEditorView: View {
     @EnvironmentObject private var settings: AppSettings
-    @StateObject private var model = EditorModel()
+    @ObservedObject var model: EditorModel
     @State private var isImporterPresented = false
 
     var body: some View {
@@ -55,6 +57,7 @@ private struct SinglePhotoEditorView: View {
             settingsPanel
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .disabled(model.isExporting)
         .fileImporter(
             isPresented: $isImporterPresented,
             allowedContentTypes: [.image],
@@ -77,21 +80,7 @@ private struct SinglePhotoEditorView: View {
     }
 
     private func loadImage(from provider: NSItemProvider, isPaste: Bool) {
-        DropImageLoader.load(from: provider) { result in
-            Task { @MainActor in
-                switch result {
-                case .success(let payload):
-                    if isPaste {
-                        model.loadPastedImage(data: payload.data, suggestedName: payload.suggestedName)
-                    } else {
-                        model.loadImage(data: payload.data, suggestedName: payload.suggestedName)
-                    }
-                case .failure(let error):
-                    model.statusMessage = error.localizedDescription
-                    NSSound.beep()
-                }
-            }
-        }
+        model.loadImage(from: provider, isPaste: isPaste)
     }
 
     private var editorArea: some View {
@@ -339,7 +328,7 @@ private struct SinglePhotoEditorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(model.previewImage == nil || model.width <= 0 || model.height <= 0)
+                .disabled(!model.canSave)
                 .keyboardShortcut("s", modifiers: .command)
             }
             .padding(22)
@@ -357,7 +346,10 @@ private struct SinglePhotoEditorView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 5) {
-                TextField(title, value: value, format: .number.precision(.fractionLength(0...2)))
+                TextField(title, value: Binding(get: { value.wrappedValue }, set: {
+                    value.wrappedValue = $0
+                    model.markSizeAsCustom()
+                }), format: .number.precision(.fractionLength(0...2)))
                     .textFieldStyle(.roundedBorder)
                 Text(model.unit.displayName(settings.language)).foregroundStyle(.secondary)
             }

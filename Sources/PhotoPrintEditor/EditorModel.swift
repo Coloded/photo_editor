@@ -123,7 +123,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
     }
 }
 
-struct BlurMark {
+struct BlurMark: Sendable {
     let normalizedPoint: CGPoint
     let level: Int
 }
@@ -167,13 +167,18 @@ final class EditorModel: ObservableObject {
     private var previewOriginalCIImage: CIImage?
     private var previewWorkingCIImage: CIImage?
     private var blurMarks: [BlurMark] = []
-    private let previewMaximumDimension: CGFloat = 2_048
 
-    var outputPixelSize: CGSize {
-        let w = max(1, Int((unit.inches(from: width) * Double(dpi)).rounded()))
-        let h = max(1, Int((unit.inches(from: height) * Double(dpi)).rounded()))
-        return CGSize(width: w, height: h)
+    @Published private(set) var isImporting = false
+    @Published private(set) var isExporting = false
+    @Published private(set) var isRebuildingPreview = false
+    private var previewRevision = UUID()
+    private var importID = UUID()
+
+    var validatedOutputSize: CGSize? {
+        PrintDimensions.pixels(widthInches: unit.inches(from: width), heightInches: unit.inches(from: height), dpi: dpi)
     }
+    var outputPixelSize: CGSize { validatedOutputSize ?? .zero }
+    var canSave: Bool { previewImage != nil && validatedOutputSize != nil && !isImporting && !isExporting && !isRebuildingPreview }
 
     var sourceDescription: String {
         guard sourcePixelSize != .zero else { return "Фото не выбрано" }
@@ -181,11 +186,12 @@ final class EditorModel: ObservableObject {
     }
 
     var outputDescription: String {
-        let size = outputPixelSize
+        guard let size = validatedOutputSize else { return localized("Недопустимый размер печати", "Invalid print size") }
         return "\(Int(size.width)) × \(Int(size.height)) px · \(dpi) DPI"
     }
 
     var estimatedFileSizeText: String {
+        guard validatedOutputSize != nil else { return "—" }
         let pixels = Double(outputPixelSize.width * outputPixelSize.height)
         let bytesPerPixel: Double
         switch exportFormat {
@@ -212,6 +218,7 @@ final class EditorModel: ObservableObject {
 
     func swapDimensions() {
         (width, height) = (height, width)
+        markSizeAsCustom()
     }
 
     func refreshLanguage() {
@@ -233,84 +240,87 @@ final class EditorModel: ObservableObject {
     }
 
     func loadImage(from url: URL) {
-        guard url.isFileURL,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            statusMessage = localized("Не удалось открыть изображение", "Could not open the image")
-            NSSound.beep()
-            return
+        guard !isExporting else { return }
+        let id = beginImport()
+        Task {
+            do { finishImport(try await ImageDecoder.shared.file(url, previewSize: 2048), id: id) }
+            catch { failImport(error, id: id) }
         }
-        installImage(from: source, displayURL: url)
     }
 
     func loadImage(data: Data, suggestedName: String) {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-            statusMessage = localized(
-                "Не удалось прочитать изображение из приложения «Фото»",
-                "Could not read the image from Photos"
-            )
-            NSSound.beep()
-            return
-        }
-        installImage(from: source, displayURL: URL(fileURLWithPath: suggestedName))
+        guard !isExporting else { return }
+        decode(data, name: suggestedName, id: beginImport())
     }
 
     func loadPastedImage(data: Data, suggestedName: String) {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-            statusMessage = localized(
-                "Буфер обмена не содержит поддерживаемого изображения",
-                "The clipboard does not contain a supported image"
-            )
-            NSSound.beep()
-            return
-        }
-        installImage(from: source, displayURL: URL(fileURLWithPath: suggestedName))
-        statusMessage = localized("Вставлено из буфера обмена", "Pasted from clipboard")
+        loadImage(data: data, suggestedName: suggestedName)
     }
 
-    private func installImage(from source: CGImageSource, displayURL: URL) {
-        guard let cgImage = CGImageSourceCreateImageAtIndex(
-                source,
-                0,
-                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-              ) else {
-            statusMessage = localized("Не удалось открыть изображение", "Could not open the image")
-            NSSound.beep()
-            return
+    func loadImage(from provider: NSItemProvider, isPaste: Bool) {
+        guard !isExporting else { return }
+        let id = beginImport()
+        DropImageLoader.load(from: provider) { result in
+            Task { @MainActor in
+                guard self.importID == id else { return }
+                switch result {
+                case .success(let payload): self.decode(payload.data, name: payload.suggestedName, id: id)
+                case .failure(let error): self.failImport(error, id: id)
+                }
+            }
         }
+    }
 
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.int32Value ?? 1
-        var ciImage = CIImage(cgImage: cgImage).oriented(forExifOrientation: orientation)
-        ciImage = ciImage.transformed(
-            by: CGAffineTransform(translationX: -ciImage.extent.minX, y: -ciImage.extent.minY)
-        )
-        let previewCIImage = makePreviewImage(from: ciImage)
-        guard let previewCGImage = ciContext.createCGImage(previewCIImage, from: previewCIImage.extent) else {
-            statusMessage = localized("Не удалось подготовить изображение", "Could not prepare the image")
-            return
+    private func beginImport() -> UUID {
+        importID = UUID()
+        isImporting = true
+        statusMessage = localized("Загрузка фотографии…", "Loading photo…")
+        return importID
+    }
+
+    private func decode(_ data: Data, name: String, id: UUID) {
+        Task {
+            guard importID == id else { return }
+            do {
+                let loaded = try await ImageDecoder.shared.decode(data, url: URL(fileURLWithPath: name), previewSize: 2048)
+                finishImport(loaded, id: id)
+            } catch { failImport(error, id: id) }
         }
+    }
 
-        sourceURL = displayURL
-        sourcePixelSize = CGSize(width: ciImage.extent.width, height: ciImage.extent.height)
-        originalCIImage = ciImage
-        workingCIImage = ciImage
-        previewOriginalCIImage = CIImage(cgImage: previewCGImage)
-        previewWorkingCIImage = CIImage(cgImage: previewCGImage)
+    private func failImport(_ error: Error, id: UUID) {
+        guard importID == id else { return }
+        isImporting = false
+        statusMessage = error.localizedDescription
+        AppLog.failure("import photo", error)
+        NSSound.beep()
+    }
+
+    private func finishImport(_ loaded: ImportedImage, id: UUID) {
+        guard importID == id else { return }
+        installImage(loaded)
+        isImporting = false
+    }
+
+    func installImage(_ loaded: ImportedImage) {
+        previewRevision = UUID()
+        isRebuildingPreview = false
+        sourceURL = loaded.url
+        sourcePixelSize = CGSize(width: loaded.image.width, height: loaded.image.height)
+        originalCIImage = CIImage(cgImage: loaded.image)
+        workingCIImage = originalCIImage
+        previewOriginalCIImage = CIImage(cgImage: loaded.preview)
+        previewWorkingCIImage = previewOriginalCIImage
         blurMarks.removeAll()
         annotations.removeAll()
-
-        let nsImage = NSImage(
-            cgImage: previewCGImage,
-            size: NSSize(width: previewCGImage.width, height: previewCGImage.height)
-        )
-        originalImage = nsImage
-        previewImage = nsImage
-        statusMessage = localized("Загружено", "Loaded") + ": \(displayURL.lastPathComponent)"
+        let image = NSImage(cgImage: loaded.preview, size: NSSize(width: loaded.preview.width, height: loaded.preview.height))
+        originalImage = image
+        previewImage = image
+        statusMessage = localized("Загружено", "Loaded") + ": \(loaded.url.lastPathComponent)"
     }
 
     func applyBlur(at normalizedPoint: CGPoint) {
-        guard let fullResolutionImage = workingCIImage,
-              let interactivePreview = previewWorkingCIImage else { return }
+        guard !isExporting, !isRebuildingPreview, let interactivePreview = previewWorkingCIImage else { return }
         let mark = BlurMark(
             normalizedPoint: CGPoint(
                 x: min(max(normalizedPoint.x, 0), 1),
@@ -319,11 +329,8 @@ final class EditorModel: ObservableObject {
             level: brushLevel
         )
         blurMarks.append(mark)
-        // Preserve a lazy full-resolution filter graph for final export, but do
-        // interactive rendering only on the bounded preview. Rendering the
-        // source image for every mouse event can involve hundreds of MB.
-        workingCIImage = applyingBlur(mark, to: fullResolutionImage)
-        let updatedPreview = applyingBlur(mark, to: interactivePreview)
+        // Store lightweight marks; replay full-resolution filters only during export.
+        let updatedPreview = Self.applyingBlur(mark, to: interactivePreview)
         updateInteractivePreview(from: updatedPreview)
     }
 
@@ -339,7 +346,7 @@ final class EditorModel: ObservableObject {
     }
 
     func addAnnotation(tool: EditorTool, start: CGPoint, end: CGPoint) {
-        guard tool != .blur else { return }
+        guard !isExporting, tool != .blur else { return }
         let distance = hypot(end.x - start.x, end.y - start.y)
         guard distance > 0.004 else { return }
         annotations.append(PhotoAnnotation(
@@ -361,50 +368,84 @@ final class EditorModel: ObservableObject {
     }
 
     func save() {
-        guard let image = workingCIImage else {
-            statusMessage = localized("Сначала выберите фотографию", "Select a photo first")
-            NSSound.beep()
-            return
-        }
-
+        guard canSave else { return }
         let panel = NSSavePanel()
         panel.title = localized("Сохранить фотографию", "Save photo")
-        panel.prompt = localized("Сохранить", "Save")
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [exportFormat.contentType]
         let stem = sourceURL?.deletingPathExtension().lastPathComponent ?? "photo"
-        panel.nameFieldStringValue = "\(stem)_\(Int(width))x\(Int(height))\(unit.rawValue).\(exportFormat.fileExtension)"
-
-        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
-        let url = selectedURL.deletingPathExtension().appendingPathExtension(exportFormat.fileExtension)
-
-        do {
-            let target = outputPixelSize
-            guard target.width <= 30_000, target.height <= 30_000,
-                  target.width * target.height <= 200_000_000 else {
-                throw ExportError.invalidSize
+        panel.nameFieldStringValue = "\(stem)_\(width.formatted(.number.precision(.fractionLength(0...2))))x\(height.formatted(.number.precision(.fractionLength(0...2))))\(unit.rawValue).\(exportFormat.fileExtension)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                try await export(to: url)
+                statusMessage = localized("Сохранено", "Saved") + ": \(url.lastPathComponent)"
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch {
+                statusMessage = error.localizedDescription
+                AppLog.failure("export photo", error)
+                NSSound.beep()
             }
-            let outputImage = try resizedImage(from: image, targetSize: target)
-            try write(outputImage, to: url)
-            statusMessage = localized("Сохранено", "Saved") + ": \(url.lastPathComponent)"
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } catch {
-            statusMessage = localized("Ошибка сохранения", "Save error") + ": \(error.localizedDescription)"
-            NSSound.beep()
         }
     }
 
+    func export(to url: URL) async throws {
+        guard canSave, let image = workingCIImage, let size = validatedOutputSize else { throw ExportError.invalidSize }
+        isExporting = true
+        defer { isExporting = false }
+        statusMessage = localized("Сохранение…", "Saving…")
+        let snapshot = ImageSnapshot(image: image)
+        let mode = resizeMode, shapes = annotations, format = exportFormat, resolution = dpi, quality = jpegQuality
+        let marks = blurMarks
+        try await Task.detached(priority: .userInitiated) {
+            let processed = try Self.replayBlur(marks, on: snapshot.image)
+            let output = try Self.render(image: processed, targetSize: size, resizeMode: mode, annotations: shapes)
+            try AtomicFileWriter.write(to: url) { temporary in
+                try RasterWriter.write(output, to: temporary, type: format.contentType, dpi: resolution,
+                                       quality: format == .jpeg || format == .heic ? quality : nil)
+            }
+        }.value
+    }
+
     private func renderBlurMarks() {
-        guard let original = originalCIImage,
-              let previewOriginal = previewOriginalCIImage else { return }
-        var fullResolutionImage = original
-        var interactivePreview = previewOriginal
-        for mark in blurMarks {
-            fullResolutionImage = applyingBlur(mark, to: fullResolutionImage)
-            interactivePreview = applyingBlur(mark, to: interactivePreview)
+        guard let previewOriginal = previewOriginalCIImage else { return }
+        previewRevision = UUID()
+        let revision = previewRevision
+        let snapshot = ImageSnapshot(image: previewOriginal)
+        let marks = blurMarks
+        isRebuildingPreview = true
+        Task {
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    let image = try Self.replayBlur(marks, on: snapshot.image)
+                    let context = CIContext(options: [.cacheIntermediates: false])
+                    guard let cg = context.createCGImage(image, from: image.extent) else { throw ExportError.renderFailed }
+                    return ImportedImage(image: cg, preview: cg, url: URL(fileURLWithPath: "preview"))
+                }.value
+                guard previewRevision == revision else { return }
+                previewWorkingCIImage = CIImage(cgImage: result.preview)
+                previewImage = NSImage(cgImage: result.preview, size: NSSize(width: result.preview.width, height: result.preview.height))
+                isRebuildingPreview = false
+            } catch {
+                guard previewRevision == revision else { return }
+                isRebuildingPreview = false
+                statusMessage = error.localizedDescription
+                AppLog.failure("rebuild blur", error)
+            }
         }
-        workingCIImage = fullResolutionImage
-        updateInteractivePreview(from: interactivePreview)
+    }
+
+    nonisolated static func replayBlur(_ marks: [BlurMark], on original: CIImage) throws -> CIImage {
+        var image = original
+        let context = CIContext(options: [.cacheIntermediates: false])
+        for (index, mark) in marks.enumerated() {
+            image = applyingBlur(mark, to: image)
+            if (index + 1).isMultiple(of: 32) {
+                guard let rendered = context.createCGImage(image, from: image.extent) else { throw ExportError.renderFailed }
+                image = CIImage(cgImage: rendered)
+            }
+        }
+        return image
     }
 
     private func updateInteractivePreview(from image: CIImage) {
@@ -418,15 +459,7 @@ final class EditorModel: ObservableObject {
         )
     }
 
-    private func makePreviewImage(from image: CIImage) -> CIImage {
-        let extent = image.extent
-        let largestDimension = max(extent.width, extent.height)
-        guard largestDimension > previewMaximumDimension else { return image }
-        let scale = previewMaximumDimension / largestDimension
-        return image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-    }
-
-    private func applyingBlur(_ mark: BlurMark, to image: CIImage) -> CIImage {
+    nonisolated private static func applyingBlur(_ mark: BlurMark, to image: CIImage) -> CIImage {
         let extent = image.extent
         let center = CGPoint(
             x: extent.minX + mark.normalizedPoint.x * extent.width,
@@ -457,17 +490,13 @@ final class EditorModel: ObservableObject {
         return blend.outputImage?.cropped(to: extent) ?? image
     }
 
-    private func resizedImage(from image: CIImage, targetSize: CGSize) throws -> CGImage {
+    nonisolated static func render(image: CIImage, targetSize: CGSize, resizeMode: ResizeMode, annotations: [PhotoAnnotation]) throws -> CGImage {
+        let ciContext = CIContext(options: [.cacheIntermediates: false])
         let targetWidth = Int(targetSize.width)
         let targetHeight = Int(targetSize.height)
         let source = image.extent
-        let scaleX = CGFloat(targetWidth) / source.width
-        let scaleY = CGFloat(targetHeight) / source.height
-        let scale = resizeMode == .fill ? max(scaleX, scaleY) : min(scaleX, scaleY)
-        let scaledWidth = source.width * scale
-        let scaledHeight = source.height * scale
-        let x = (CGFloat(targetWidth) - scaledWidth) / 2
-        let y = (CGFloat(targetHeight) - scaledHeight) / 2
+        let imageRect = PrintGeometry.imageRect(source: source.size,
+                                                page: CGRect(origin: .zero, size: targetSize), mode: resizeMode)
 
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -489,8 +518,7 @@ final class EditorModel: ObservableObject {
         guard let sourceCGImage = ciContext.createCGImage(image, from: source) else {
             throw ExportError.renderFailed
         }
-        context.draw(sourceCGImage, in: CGRect(x: x, y: y, width: scaledWidth, height: scaledHeight))
-        let imageRect = CGRect(x: x, y: y, width: scaledWidth, height: scaledHeight)
+        context.draw(sourceCGImage, in: imageRect)
         context.saveGState()
         context.clip(to: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
         for annotation in annotations {
@@ -502,30 +530,9 @@ final class EditorModel: ObservableObject {
         return result
     }
 
-    private func write(_ image: CGImage, to url: URL) throws {
-        guard let destination = CGImageDestinationCreateWithURL(
-            url as CFURL,
-            exportFormat.contentType.identifier as CFString,
-            1,
-            nil
-        ) else {
-            throw ExportError.unsupportedFormat
-        }
-
-        var properties: [CFString: Any] = [
-            kCGImagePropertyDPIWidth: dpi,
-            kCGImagePropertyDPIHeight: dpi
-        ]
-        if exportFormat == .jpeg || exportFormat == .heic {
-            properties[kCGImageDestinationLossyCompressionQuality] = jpegQuality
-        }
-
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else {
-            throw ExportError.writeFailed
-        }
-    }
 }
+
+private struct ImageSnapshot: @unchecked Sendable { let image: CIImage }
 
 enum ExportError: LocalizedError {
     case invalidSize
@@ -535,7 +542,7 @@ enum ExportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidSize: localized("Слишком большой размер изображения", "Image size is too large")
+        case .invalidSize: localized("Недопустимый размер: проверьте ширину, высоту и DPI", "Invalid size: check width, height and DPI")
         case .renderFailed: localized("Не удалось подготовить изображение", "Could not render the image")
         case .unsupportedFormat: localized("Формат не поддерживается системой", "The format is not supported")
         case .writeFailed: localized("Не удалось записать файл", "Could not write the file")

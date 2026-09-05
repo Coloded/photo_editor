@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct MosaicView: View {
     @EnvironmentObject private var settings: AppSettings
-    @StateObject private var model = MosaicModel()
+    @ObservedObject var model: MosaicModel
     @State private var isImporterPresented = false
 
     var body: some View {
@@ -73,6 +73,7 @@ struct MosaicView: View {
             Divider()
             settingsPanel
         }
+        .disabled(model.isExporting)
         .fileImporter(
             isPresented: $isImporterPresented,
             allowedContentTypes: [.image],
@@ -91,29 +92,7 @@ struct MosaicView: View {
     }
 
     private func loadImages(from providers: [NSItemProvider], isPaste: Bool) {
-        for provider in providers {
-            DropImageLoader.load(from: provider) { result in
-                Task { @MainActor in
-                    switch result {
-                    case .success(let payload):
-                        if isPaste {
-                            model.addPastedImage(
-                                data: payload.data,
-                                suggestedName: payload.suggestedName
-                            )
-                        } else {
-                            model.addDroppedImage(
-                                data: payload.data,
-                                suggestedName: payload.suggestedName
-                            )
-                        }
-                    case .failure(let error):
-                        model.statusMessage = error.localizedDescription
-                        NSSound.beep()
-                    }
-                }
-            }
-        }
+        model.loadImages(from: providers)
     }
 
     private var settingsPanel: some View {
@@ -205,6 +184,9 @@ struct MosaicView: View {
                     }
                 }
 
+                if let notice = model.gridNotice {
+                    Text(notice).font(.caption).foregroundStyle(.orange)
+                }
                 Button {
                     model.autoArrange()
                 } label: {
@@ -256,7 +238,7 @@ struct MosaicView: View {
                     Button(settings.text("Удалить выбранное", "Remove selected")) { model.removeSelected() }
                         .disabled(model.selectedItemID == nil)
                     Button(settings.text("Очистить", "Clear")) { model.removeAll() }
-                        .disabled(model.items.isEmpty)
+                        .disabled(model.items.isEmpty && model.pendingImports == 0)
                 }
 
                 Divider()
@@ -267,16 +249,18 @@ struct MosaicView: View {
                     ForEach(MosaicExportFormat.allCases) { Text($0.rawValue).tag($0) }
                 }
 
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text(settings.text("Разрешение", "Resolution"))
-                        Spacer()
-                        Text("\(model.dpi) DPI").foregroundStyle(.secondary)
+                if model.exportFormat != .pdf {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text(settings.text("Разрешение", "Resolution"))
+                            Spacer()
+                            Text("\(model.dpi) DPI").foregroundStyle(.secondary)
+                        }
+                        Slider(value: Binding(
+                            get: { Double(model.dpi) },
+                            set: { model.dpi = Int($0.rounded()) }
+                        ), in: 72...600, step: 1)
                     }
-                    Slider(value: Binding(
-                        get: { Double(model.dpi) },
-                        set: { model.dpi = Int($0.rounded()) }
-                    ), in: 72...600, step: 1)
                 }
 
                 if model.exportFormat == .jpeg {
@@ -313,7 +297,7 @@ struct MosaicView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(model.items.isEmpty)
+                .disabled(!model.canSave)
             }
             .padding(22)
         }

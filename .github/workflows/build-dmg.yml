@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-dmg:
     name: Build ARM64 application and DMG
@@ -40,14 +44,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Run regression tests
+        run: zsh scripts/test.sh
+
       - name: Verify signed stable update files
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          test -f Releases/Photo_Editor-stable.dmg
-          test -f updates/appcast.xml
+          export SDKROOT="$(cat .build/selected-sdk.txt)"
+          export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
+          swiftc -sdk "$SDKROOT" scripts/verify-update.swift -o .build/verify-update
+          .build/verify-update updates/appcast.xml Releases/Photo_Editor-stable.dmg dist/Photo_Editor.app/Contents/Info.plist "$GITHUB_REF_NAME"
           hdiutil verify Releases/Photo_Editor-stable.dmg
-          grep -q "<sparkle:shortVersionString>${APP_VERSION}</sparkle:shortVersionString>" updates/appcast.xml
-          grep -q 'Photo_Editor-stable.dmg' updates/appcast.xml
 
       - name: Publish tagged GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

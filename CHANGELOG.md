@@ -1,5 +1,26 @@
 # Changelog / История изменений
 
+## 1.5.1 — Unreleased / Не опубликовано
+
+- Preserve both workspaces when switching modes.
+- Validate print dimensions before numeric conversions and show actual crop/fit geometry.
+- Keep free mosaic layouts on import, constrain frames on paper changes, and keep grid spacing within the sheet.
+- Preserve provider order and discard outdated import results after replacement or Clear.
+- Export immutable snapshots in the background and replace files only after successful encoding.
+- Create PDF sheets directly from source images without a page-sized raster allocation.
+- Use bounded full-resolution blur batches and smaller mosaic previews.
+- Validate update signatures, versions and release tags in CI; stage application installation with rollback.
+- Add regression tests for numerical boundaries, geometry, import races and file preservation.
+- Experimental Vision people removal is not included.
+
+- Состояние редакторов сохраняется при переключении режимов.
+- Исправлены проверка размеров, предпросмотр кадрирования, свободная мозаика и интервалы сетки.
+- Импорт выполняется последовательно, устаревшие результаты отбрасываются.
+- Экспорт выполняется в фоне, существующие файлы заменяются после успешной записи.
+- PDF создаётся без огромного растра листа; ограничен рост цепочки размытия.
+- Добавлены регрессионные проверки и криптографическая проверка обновлений в CI.
+- Пробник удаления людей через Vision в эту версию не входит.
+
 ## 1.5 — 2026-08-21
 
 ### English
