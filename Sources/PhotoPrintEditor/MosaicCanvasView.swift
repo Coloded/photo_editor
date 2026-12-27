@@ -14,18 +14,22 @@ struct MosaicCanvasView: View {
 
                 ForEach($model.items) { $item in
                     let itemID = item.id
-                    MosaicItemView(
-                        item: $item,
-                        paperSizeMM: paper,
-                        scale: scale,
-                        isSelected: model.selectedItemID == itemID,
-                        canEdit: model.layoutMode == .free,
-                        select: { model.selectedItemID = itemID },
-                        snap: { proposed in
-                            model.snappedFrame(proposed, excluding: itemID)
-                        },
-                        pushNeighbors: { model.pushOverlappingPhotos(awayFrom: itemID) }
-                    )
+                    if !item.frameMM.isEmpty {
+                        MosaicItemView(
+                            item: $item,
+                            paperSizeMM: paper,
+                            scale: scale,
+                            isSelected: model.selectedItemID == itemID,
+                            canEdit: model.layoutMode == .free && !model.uniformSize,
+                            fillsFrame: model.fillsPhotoFrames,
+                            edits: model.displayedEdits(item),
+                            select: { model.selectedItemID = itemID },
+                            snap: { proposed in
+                                model.snappedFrame(proposed, excluding: itemID)
+                            },
+                            pushNeighbors: { model.pushOverlappingPhotos(awayFrom: itemID) }
+                        )
+                    }
                 }
             }
             .coordinateSpace(name: "mosaicCanvas")
@@ -43,6 +47,8 @@ private struct MosaicItemView: View {
     let scale: CGFloat
     let isSelected: Bool
     let canEdit: Bool
+    let fillsFrame: Bool
+    let edits: PhotoEdits
     let select: () -> Void
     let snap: (CGRect) -> CGRect
     let pushNeighbors: () -> Void
@@ -51,11 +57,22 @@ private struct MosaicItemView: View {
     @State private var resizeStartFrame: CGRect?
 
     var body: some View {
+        let width = item.frameMM.width * scale
+        let height = item.frameMM.height * scale
         ZStack(alignment: .bottomTrailing) {
-            Image(nsImage: item.image)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: item.frameMM.width * scale, height: item.frameMM.height * scale)
+            let preview = item.image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            let source = item.sourceSize
+            Canvas { graphics, size in
+                guard let preview else { return }
+                graphics.withCGContext { context in
+                    context.translateBy(x: 0, y: size.height)
+                    context.scaleBy(x: 1, y: -1)
+                    let frame = CGRect(origin: .zero, size: size)
+                    edits.placement(source: source, frame: frame, mode: fillsFrame ? .fill : .fit)
+                        .draw(in: context) { context.draw(preview, in: $0) }
+                }
+            }
+                .frame(width: width, height: height)
                 .contentShape(Rectangle())
                 .overlay {
                     Rectangle()

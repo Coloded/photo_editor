@@ -16,6 +16,7 @@ struct PrintPreset: Identifiable, Hashable {
     func displayName(_ language: AppLanguage) -> String {
         guard language == .en else { return name }
         return switch id {
+        case "auto": "Automatic"
         case "custom": "Custom"
         case "doc_30x40": "Document 30 × 40 mm"
         case "doc_35x45": "Document 35 × 45 mm"
@@ -35,6 +36,7 @@ struct PrintPreset: Identifiable, Hashable {
     }
 
     static let all: [PrintPreset] = [
+        .init(id: "auto", name: "Автоматически", widthMM: 40, heightMM: 50, category: "Размер"),
         .init(id: "custom", name: "Произвольный", widthMM: 0, heightMM: 0, category: "Размер"),
         .init(id: "doc_30x40", name: "Документ 30 × 40 мм", widthMM: 30, heightMM: 40, category: "Документы"),
         .init(id: "doc_35x45", name: "Документ 35 × 45 мм", widthMM: 35, heightMM: 45, category: "Документы"),
@@ -136,10 +138,14 @@ final class EditorModel: ObservableObject {
     @Published private(set) var sourcePixelSize: CGSize = .zero
     @Published var width: Double = 40
     @Published var height: Double = 50
+    @Published var customCanvas = false
+    @Published var canvasWidth: Double = 100
+    @Published var canvasHeight: Double = 150
+    @Published var photoEdits = PhotoEdits()
     @Published var unit: PrintUnit = .millimeters
-    @Published var selectedPresetID = "doc_40x50"
+    @Published var selectedPresetID = "auto"
     @Published var dpi: Int = 300
-    @Published var resizeMode: ResizeMode = .fill
+    @Published var resizeMode: ResizeMode = .fit
     @Published var exportFormat: ExportFormat = .jpeg
     @Published var jpegQuality: Double = 0.94
     @Published var brushLevel: Int = 4
@@ -174,8 +180,33 @@ final class EditorModel: ObservableObject {
     private var previewRevision = UUID()
     private var importID = UUID()
 
+    @Published var sheetPosition: SheetPosition = .center
+    @Published var zoomToOutput = false
+
+    var outputPoints: CGSize {
+        CGSize(width: unit.inches(from: customCanvas ? canvasWidth : width) * 72,
+                          height: unit.inches(from: customCanvas ? canvasHeight : height) * 72)
+    }
+
+    var previewPaper: CGSize {
+        let size = outputPoints
+        let paper = PrintSupport.portraitPaperSize(for: size)
+        return size.width > size.height ? CGSize(width: paper.height, height: paper.width) : paper
+    }
+
     var validatedOutputSize: CGSize? {
+        guard validatedPhotoSize != nil else { return nil }
+        return customCanvas
+            ? PrintDimensions.pixels(widthInches: unit.inches(from: canvasWidth), heightInches: unit.inches(from: canvasHeight), dpi: dpi)
+            : validatedPhotoSize
+    }
+    var validatedPhotoSize: CGSize? {
         PrintDimensions.pixels(widthInches: unit.inches(from: width), heightInches: unit.inches(from: height), dpi: dpi)
+    }
+    var photoFrameRatio: CGSize {
+        guard let page = validatedOutputSize, let photo = validatedPhotoSize else { return CGSize(width: 1, height: 1) }
+        let scale = resizeMode == .fit ? min(1, page.width / photo.width, page.height / photo.height) : 1
+        return CGSize(width: photo.width * scale / page.width, height: photo.height * scale / page.height)
     }
     var outputPixelSize: CGSize { validatedOutputSize ?? .zero }
     var canSave: Bool { previewImage != nil && validatedOutputSize != nil && !isImporting && !isExporting && !isRebuildingPreview }
@@ -187,7 +218,10 @@ final class EditorModel: ObservableObject {
 
     var outputDescription: String {
         guard let size = validatedOutputSize else { return localized("Недопустимый размер печати", "Invalid print size") }
-        return "\(Int(size.width)) × \(Int(size.height)) px · \(dpi) DPI"
+        let mmWidth = unit.inches(from: customCanvas ? canvasWidth : width) * 25.4
+        let mmHeight = unit.inches(from: customCanvas ? canvasHeight : height) * 25.4
+        let dimensions = "\(mmWidth.formatted(.number.precision(.fractionLength(0...2)))) × \(mmHeight.formatted(.number.precision(.fractionLength(0...2))))"
+        return "\(dimensions) " + localized("мм", "mm") + " · \(Int(size.width)) × \(Int(size.height)) px · \(dpi) DPI"
     }
 
     var estimatedFileSizeText: String {
@@ -206,10 +240,24 @@ final class EditorModel: ObservableObject {
 
     func applyPreset(_ id: String) {
         selectedPresetID = id
+        if id == "auto" {
+            applyAutomaticSize()
+            return
+        }
         guard let preset = PrintPreset.all.first(where: { $0.id == id }), id != "custom" else { return }
-        unit = .millimeters
+        setUnit(.millimeters)
         width = preset.widthMM
         height = preset.heightMM
+    }
+
+    private func applyAutomaticSize() {
+        let short = min(sourcePixelSize.width, sourcePixelSize.height)
+        let long = max(sourcePixelSize.width, sourcePixelSize.height)
+        let isA4 = short > 0 && abs(long / short / (297.0 / 210.0) - 1) <= 0.01
+        let landscape = sourcePixelSize.width > sourcePixelSize.height
+        setUnit(.millimeters)
+        width = isA4 ? (landscape ? 297 : 210) : 40
+        height = isA4 ? (landscape ? 210 : 297) : 50
     }
 
     func markSizeAsCustom() {
@@ -236,6 +284,8 @@ final class EditorModel: ObservableObject {
         let oldUnit = unit
         width = newUnit.converted(width, from: oldUnit)
         height = newUnit.converted(height, from: oldUnit)
+        canvasWidth = newUnit.converted(canvasWidth, from: oldUnit)
+        canvasHeight = newUnit.converted(canvasHeight, from: oldUnit)
         unit = newUnit
     }
 
@@ -307,12 +357,14 @@ final class EditorModel: ObservableObject {
         isRebuildingPreview = false
         sourceURL = loaded.url
         sourcePixelSize = CGSize(width: loaded.image.width, height: loaded.image.height)
+        if selectedPresetID == "auto" { applyAutomaticSize() }
         originalCIImage = CIImage(cgImage: loaded.image)
         workingCIImage = originalCIImage
         previewOriginalCIImage = CIImage(cgImage: loaded.preview)
         previewWorkingCIImage = previewOriginalCIImage
         blurMarks.removeAll()
         annotations.removeAll()
+        photoEdits = PhotoEdits()
         let image = NSImage(cgImage: loaded.preview, size: NSSize(width: loaded.preview.width, height: loaded.preview.height))
         originalImage = image
         previewImage = image
@@ -374,7 +426,9 @@ final class EditorModel: ObservableObject {
         panel.canCreateDirectories = true
         panel.allowedContentTypes = [exportFormat.contentType]
         let stem = sourceURL?.deletingPathExtension().lastPathComponent ?? "photo"
-        panel.nameFieldStringValue = "\(stem)_\(width.formatted(.number.precision(.fractionLength(0...2))))x\(height.formatted(.number.precision(.fractionLength(0...2))))\(unit.rawValue).\(exportFormat.fileExtension)"
+        let outputWidth = customCanvas ? canvasWidth : width
+        let outputHeight = customCanvas ? canvasHeight : height
+        panel.nameFieldStringValue = "\(stem)_\(outputWidth.formatted(.number.precision(.fractionLength(0...2))))x\(outputHeight.formatted(.number.precision(.fractionLength(0...2))))\(unit.rawValue).\(exportFormat.fileExtension)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             do {
@@ -390,20 +444,59 @@ final class EditorModel: ObservableObject {
     }
 
     func export(to url: URL) async throws {
+        _ = try await renderOutput(to: url)
+    }
+
+    func printPhoto() {
+        Task {
+            do {
+                guard canSave else { return }
+                let info = try PrintSupport.printInfo(for: outputPoints)
+                let printable = info.imageablePageBounds
+                let area = printable.isEmpty ? previewPaper : printable.size
+                if let pdf = try await printData(printableSize: area) {
+                    try PrintSupport.showDialog(data: pdf, title: sourceURL?.lastPathComponent ?? "Photo_Editor", printSettings: info)
+                }
+                refreshLanguage()
+            } catch {
+                statusMessage = error.localizedDescription
+                NSSound.beep()
+            }
+        }
+    }
+
+    func printData(printableSize: CGSize? = nil) async throws -> Data? {
+        try await renderOutput(to: nil, printableSize: printableSize ?? previewPaper)
+    }
+
+    private func renderOutput(to url: URL?, printableSize: CGSize? = nil) async throws -> Data? {
         guard canSave, let image = workingCIImage, let size = validatedOutputSize else { throw ExportError.invalidSize }
         isExporting = true
         defer { isExporting = false }
-        statusMessage = localized("Сохранение…", "Saving…")
+        statusMessage = url == nil ? localized("Подготовка к печати…", "Preparing to print…")
+            : localized("Сохранение…", "Saving…")
+        let page = printableSize ?? outputPoints
+        let factor = min(1, page.width / outputPoints.width, page.height / outputPoints.height)
+        let printRect = sheetPosition.place(CGSize(width: outputPoints.width * factor, height: outputPoints.height * factor),
+                                            in: CGRect(origin: .zero, size: page))
         let snapshot = ImageSnapshot(image: image)
         let mode = resizeMode, shapes = annotations, format = exportFormat, resolution = dpi, quality = jpegQuality
         let marks = blurMarks
-        try await Task.detached(priority: .userInitiated) {
+        let edits = photoEdits, frame = photoFrame(in: CGRect(origin: .zero, size: size))
+        return try await Task.detached(priority: .userInitiated) { () throws -> Data? in
             let processed = try Self.replayBlur(marks, on: snapshot.image)
-            let output = try Self.render(image: processed, targetSize: size, resizeMode: mode, annotations: shapes)
+            let output = try Self.render(image: processed, targetSize: size, resizeMode: mode, annotations: shapes,
+                                         photoFrame: frame, edits: edits)
+            guard let url else {
+                return try PrintSupport.page(size: page) { context in
+                    context.draw(output, in: printRect)
+                }
+            }
             try AtomicFileWriter.write(to: url) { temporary in
                 try RasterWriter.write(output, to: temporary, type: format.contentType, dpi: resolution,
                                        quality: format == .jpeg || format == .heic ? quality : nil)
             }
+            return nil
         }.value
     }
 
@@ -490,13 +583,21 @@ final class EditorModel: ObservableObject {
         return blend.outputImage?.cropped(to: extent) ?? image
     }
 
-    nonisolated static func render(image: CIImage, targetSize: CGSize, resizeMode: ResizeMode, annotations: [PhotoAnnotation]) throws -> CGImage {
+    func photoFrame(in page: CGRect) -> CGRect {
+        let ratio = photoFrameRatio
+        let width = page.width * ratio.width, height = page.height * ratio.height
+        return sheetPosition.place(CGSize(width: width, height: height), in: page)
+    }
+
+    nonisolated static func render(image: CIImage, targetSize: CGSize, resizeMode: ResizeMode,
+                                  annotations: [PhotoAnnotation], photoFrame: CGRect? = nil,
+                                  edits: PhotoEdits = PhotoEdits()) throws -> CGImage {
         let ciContext = CIContext(options: [.cacheIntermediates: false])
         let targetWidth = Int(targetSize.width)
         let targetHeight = Int(targetSize.height)
         let source = image.extent
-        let imageRect = PrintGeometry.imageRect(source: source.size,
-                                                page: CGRect(origin: .zero, size: targetSize), mode: resizeMode)
+        let page = CGRect(origin: .zero, size: targetSize)
+        let placement = edits.placement(source: source.size, frame: photoFrame ?? page, mode: resizeMode)
 
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -518,13 +619,12 @@ final class EditorModel: ObservableObject {
         guard let sourceCGImage = ciContext.createCGImage(image, from: source) else {
             throw ExportError.renderFailed
         }
-        context.draw(sourceCGImage, in: imageRect)
-        context.saveGState()
-        context.clip(to: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
-        for annotation in annotations {
-            AnnotationRenderer.draw(annotation, in: imageRect, context: context)
+        placement.draw(in: context) { rect in
+            context.draw(sourceCGImage, in: rect)
+            for annotation in annotations {
+                AnnotationRenderer.draw(annotation, in: rect, context: context)
+            }
         }
-        context.restoreGState()
 
         guard let result = context.makeImage() else { throw ExportError.renderFailed }
         return result

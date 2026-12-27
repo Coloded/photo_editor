@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.5.1-0A84FF">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.6-0A84FF">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white">
   <img alt="Architecture" src="https://img.shields.io/badge/architecture-arm64-34C759">
@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#english">English</a> · <a href="#русский">Русский</a> ·
+  <a href="https://raw.githubusercontent.com/Coloded/photo_editor/manual-1.6/Releases/Photo_Editor-1.6-macOS-arm64.dmg">Download 1.6 / Скачать 1.6</a> ·
   <a href="https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg">Download stable DMG / Скачать stable DMG</a>
 </p>
 
@@ -29,7 +30,7 @@ Photo_Editor is a lightweight native macOS app for resizing photos to exact prin
 
 ## Download and installation
 
-1. Download the [latest stable Photo_Editor DMG for Apple Silicon](https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg).
+1. Download [Photo_Editor 1.6 for manual installation](Releases/Photo_Editor-1.6-macOS-arm64.dmg).
 2. Open the DMG image.
 3. Drag `Photo_Editor.app` onto the **Applications** shortcut.
 4. On the first launch, right-click the app and choose **Open** if macOS displays an unidentified-developer warning.
@@ -111,7 +112,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.5.1-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
+The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.6-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
 
 Optional commands:
 
@@ -154,7 +155,7 @@ Photo_Editor — лёгкое нативное приложение для macOS
 
 ## Скачивание и установка
 
-1. Скачайте [последний стабильный DMG Photo_Editor для Apple Silicon](https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg).
+1. Скачайте [Photo_Editor 1.6 для ручной установки](Releases/Photo_Editor-1.6-macOS-arm64.dmg).
 2. Откройте образ DMG.
 3. Перетащите `Photo_Editor.app` на ярлык **Applications** («Программы»).
 4. При первом запуске нажмите на приложение правой кнопкой мыши и выберите **Открыть**, если macOS покажет предупреждение о неизвестном разработчике.
@@ -236,7 +237,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.5.1-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
+Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.6-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
 
 Дополнительные команды:
 
@@ -287,12 +288,14 @@ photo_editor/
 ```
 
 
-## Stable maintenance version 1.5.1 / Исправления основной версии
+## 1.6 — Manual installation / Ручная установка
 
 This source tree is based on stable 1.5 and does not include experimental Vision people removal.
-Build locally with `./scripts/build-app.sh --no-install`. This creates version 1.5.1 (build 9) without replacing the installed application. The signed stable update feed and archive are prepared for 1.5.1, using the existing update key and download URL.
+Build locally with `./scripts/build-app.sh --no-install`. This creates version 1.6 (build 10) without replacing the installed application. Automatic updates remain on signed version 1.5.1.
 
-Эта версия основана на stable 1.5 и не включает пробник удаления людей через Vision. Команда `./scripts/build-app.sh --no-install` создаёт приложение и DMG 1.5.1 (build 9), не заменяя установленную программу. Подписанная лента и архив обновления подготовлены для 1.5.1 с прежним ключом и адресом загрузки.
+Эта версия основана на stable 1.5 и не включает пробник удаления людей через Vision. Команда `./scripts/build-app.sh --no-install` создаёт приложение и DMG 1.6 (build 10), не заменяя установленную программу. В канале автоматических обновлений остаётся подписанная версия 1.5.1.
+
+[What’s new in 1.6 / Что нового в 1.6](updates/release-notes.md)
 
 Changes / Изменения:
 - Editor and mosaic state survives switching modes / состояние обоих режимов сохраняется при переключении.

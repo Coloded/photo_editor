@@ -107,6 +107,137 @@ struct StableRegressionTests {
     }
 
     @Test
+    func testUniformMosaicKeepsExactSizeAndBlocksPartialExport() async throws {
+        let model = MosaicModel()
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        model.uniformSize = true
+        let portrait = sample().image.cropping(to: CGRect(x: 0, y: 0, width: 20, height: 40))!
+        try model.appendImage(ImportedImage(image: portrait, preview: portrait, url: URL(fileURLWithPath: "portrait.png")))
+        for _ in 1..<16 { try model.appendImage(sample()) }
+        #expect(model.items.allSatisfy { $0.frameMM.size == CGSize(width: 40, height: 50) })
+        let upright = model.rotatesPhoto(model.items[0])
+        let sideways = model.rotatesPhoto(model.items[1])
+        #expect(!upright && sideways)
+        try await model.export(to: directory.appendingPathComponent("portrait.pdf"))
+
+        model.photosLandscape = true
+        #expect(model.items.allSatisfy { $0.frameMM.size == CGSize(width: 50, height: 40) })
+        let rotated = model.rotatesPhoto(model.items[0])
+        let unrotated = model.rotatesPhoto(model.items[1])
+        #expect(rotated && !unrotated)
+        model.paperPresetID = "a6"
+        #expect(!model.canSave)
+        #expect(model.gridNotice != nil)
+        #expect(model.items.count == 16)
+        #expect(model.items.contains { $0.frameMM.isEmpty })
+        model.paperPresetID = "a4"
+        #expect(model.canSave)
+        model.uniformSize = false
+        #expect(model.items[0].frameMM.height == 2 * model.items[0].frameMM.width)
+    }
+
+    @Test
+    func testUniformMosaicFitCropAndReset() async throws {
+        let model = MosaicModel()
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        model.uniformSize = true
+        model.photosLandscape = true
+        model.photoSideAMM = 90
+        model.photoSideBMM = 60
+        model.dpi = 254
+        model.exportFormat = .png
+        try model.appendImage(sample())
+        let id = model.items[0].id
+        #expect(model.items[0].frameMM.size == CGSize(width: 90, height: 60))
+        let fit = directory.appendingPathComponent("fit.png")
+        try await model.export(to: fit)
+        let fitted = try #require(NSBitmapImageRep(data: Data(contentsOf: fit)))
+        func redHeight(_ bitmap: NSBitmapImageRep) -> Int {
+            (0..<bitmap.pixelsHigh).count { y in
+                guard let color = bitmap.colorAt(x: 500, y: y)?.usingColorSpace(.sRGB) else { return false }
+                return color.redComponent - color.greenComponent > 0.4
+            }
+        }
+        let fittedHeight = redHeight(fitted)
+        #expect(fittedHeight == 450)
+
+        model.cropUniformPhotos = true
+        let fill = directory.appendingPathComponent("fill.png")
+        try await model.export(to: fill)
+        let filled = try #require(NSBitmapImageRep(data: Data(contentsOf: fill)))
+        let filledHeight = redHeight(filled)
+        #expect(filledHeight == 600)
+
+        model.resetSettings()
+        #expect(model.items.map(\.id) == [id])
+        #expect(!model.uniformSize && !model.cropUniformPhotos && !model.photosLandscape)
+        #expect(model.photoSideAMM == 40 && model.photoSideBMM == 50)
+        #expect(model.exportFormat == .pdf && model.dpi == 300)
+    }
+
+    @Test
+    func testSinglePhotoCropRotationAndSeparateCanvasExport() async throws {
+        let context = CGContext(data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 80, height: 40))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 20, height: 40))
+        let image = try #require(context.makeImage())
+        let model = EditorModel()
+        model.installImage(ImportedImage(image: image, preview: image, url: URL(fileURLWithPath: "bands.png")))
+        model.photoEdits.crop = CGRect(x: 0, y: 0, width: 0.25, height: 1)
+        model.photoEdits.rotate(clockwise: true)
+        #expect(model.photoEdits.crop == CGRect(x: 0, y: 0, width: 1, height: 0.25))
+        model.width = 40
+        model.height = 20
+        model.customCanvas = true
+        model.canvasWidth = 60
+        model.canvasHeight = 60
+        model.dpi = 254
+        model.exportFormat = .png
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("canvas.png")
+        try await model.export(to: url)
+        let bitmap = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
+        #expect(bitmap.pixelsWide == 600 && bitmap.pixelsHigh == 600)
+        let center = try #require(bitmap.colorAt(x: 300, y: 300)?.usingColorSpace(.sRGB))
+        let outside = try #require(bitmap.colorAt(x: 90, y: 300)?.usingColorSpace(.sRGB))
+        #expect(center.redComponent > 0.9 && center.blueComponent < 0.1)
+        #expect(outside.greenComponent > 0.9)
+        model.photoEdits.rotate(clockwise: false)
+        #expect(model.photoEdits.crop == CGRect(x: 0, y: 0, width: 0.25, height: 1))
+    }
+
+    @Test
+    func testMosaicGroupScaleAppliesToAllPhotos() throws {
+        let model = MosaicModel()
+        try model.appendImage(sample())
+        try model.appendImage(sample())
+        let baseline = model.items.map(\.frameMM)
+        model.setGroupScale(50)
+        #expect(zip(model.items, baseline).allSatisfy { $0.frameMM.width == $1.width / 2 })
+        model.uniformSize = true
+        model.setGroupScale(200)
+        #expect(model.items.allSatisfy { $0.frameMM.size == CGSize(width: 80, height: 100) })
+        #expect(model.canSave)
+        model.uniformSize = false
+        model.layoutMode = .free
+        let free = model.items.map(\.frameMM)
+        model.setGroupScale(50)
+        #expect(zip(model.items, free).allSatisfy { $0.frameMM.size.width == $1.width / 2 })
+
+        let single = MosaicModel()
+        single.isLandscape = true
+        try single.appendImage(sample())
+        #expect(single.items[0].frameMM.width == single.paperSizeMM.width - 2 * single.marginMM)
+    }
+
+    @Test
     func testShrinkingFreePaperKeepsPhotosReachableAndProportional() throws {
         let model = MosaicModel()
         try model.appendImage(sample())
@@ -177,6 +308,106 @@ struct StableRegressionTests {
         #expect((properties[kCGImagePropertyPixelHeight] as? Int) == (591))
         #expect(abs(((properties[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue ?? 0) - (300)) <= 0.1)
         #expect(!(model.isExporting))
+    }
+
+    @Test
+    func testPortraitSheetFitsByDefaultAndA4PresetUsesPrintDimensions() throws {
+        let model = EditorModel()
+        try #require(model.validatedOutputSize != nil)
+        let page = CGRect(origin: .zero, size: model.outputPixelSize)
+        let source = CGSize(width: 736, height: 1040)
+        let fitted = PrintGeometry.imageRect(source: source, page: page, mode: model.resizeMode)
+        #expect(model.resizeMode == .fit)
+        #expect(page.insetBy(dx: -0.01, dy: -0.01).contains(fitted))
+        model.applyPreset("paper_a4")
+        #expect(model.outputPixelSize == CGSize(width: 2480, height: 3508))
+    }
+
+    @Test
+    func testPreviewShowsPhysicalSizeOnPrintPaper() throws {
+        let model = EditorModel()
+        model.installImage(sample())
+        let view = BlurImageView(frame: CGRect(x: 0, y: 0, width: 800, height: 700))
+        view.model = model
+        let image = try #require(model.previewImage)
+        model.applyPreset("paper_a4")
+        let a4 = view.previewLayout(for: image)
+        #expect(a4.paper == a4.page)
+        model.applyPreset("paper_a5")
+        let a5 = view.previewLayout(for: image)
+        #expect(a5.paper == a4.paper)
+        #expect(abs(a5.page.width / a4.page.width - 148.0 / 210) < 0.0001)
+        #expect(abs(a5.page.height / a4.page.height - 210.0 / 297) < 0.0001)
+        #expect(a5.page.midX == a4.page.midX && a5.page.midY == a4.page.midY)
+        model.applyPreset("doc_40x50")
+        #expect(view.previewLayout(for: image).page.width < a5.page.width)
+        model.zoomToOutput = true
+        #expect(view.previewLayout(for: image).page.height == a4.page.height)
+    }
+
+    @Test
+    func testSheetPositionsInPreviewAndPrint() async throws {
+        let model = EditorModel()
+        model.installImage(sample())
+        model.applyPreset("doc_40x50")
+        let view = BlurImageView(frame: CGRect(x: 0, y: 0, width: 800, height: 700))
+        view.model = model
+        let image = try #require(model.previewImage)
+        #expect(model.sheetPosition == .center)
+        for position in SheetPosition.allCases {
+            model.sheetPosition = position
+            let layout = view.previewLayout(for: image)
+            let col = CGFloat(position.rawValue % 3) / 2
+            let row = CGFloat(position.rawValue / 3) / 2
+            #expect(abs(layout.page.minX - layout.paper.minX - col * (layout.paper.width - layout.page.width)) < 0.001)
+            #expect(abs(layout.paper.maxY - layout.page.maxY - row * (layout.paper.height - layout.page.height)) < 0.001)
+
+            let area = CGSize(width: 550, height: 790)
+            let result = try await model.printData(printableSize: area)
+            let data = try #require(result)
+            let provider = try #require(CGDataProvider(data: data as CFData))
+            let pdf = try #require(CGPDFDocument(provider))
+            let page = try #require(pdf.page(at: 1))
+            #expect(page.getBoxRect(.mediaBox).size == area)
+            let x = 20 / 25.4 * 72, y = 25 / 25.4 * 72
+            let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: -x - col * (area.width - 2*x), y: -y - (1-row) * (area.height - 2*y))
+            context.drawPDFPage(page)
+            let pixel = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            #expect(pixel[0] > 220)
+            #expect(pixel[1] < 60 && pixel[2] < 60)
+        }
+    }
+
+    @Test
+    func testA4ImportPrintsAtA4AndRespectsExplicitPhotoSize() async throws {
+        let context = try #require(CGContext(data: nil, width: 736, height: 1040,
+                                             bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let image = try #require(context.makeImage())
+        let input = ImportedImage(image: image, preview: image, url: URL(fileURLWithPath: "sheet.jpg"))
+        let model = EditorModel()
+        model.installImage(input)
+        #expect(model.width == 210 && model.height == 297 && model.resizeMode == .fit)
+        #expect(model.outputPixelSize == CGSize(width: 2480, height: 3508))
+        let rendered = try await model.printData()
+        let data = try #require(rendered)
+        let provider = try #require(CGDataProvider(data: data as CFData))
+        let pdf = try #require(CGPDFDocument(provider))
+        let page = try #require(pdf.page(at: 1)).getBoxRect(.mediaBox)
+        #expect(abs(page.width - 210 / 25.4 * 72) < 0.01)
+        #expect(abs(page.height - 297 / 25.4 * 72) < 0.01)
+
+        model.applyPreset("doc_40x50")
+        model.installImage(input)
+        #expect(model.width == 40 && model.height == 50)
+        model.customCanvas = true
+        model.canvasWidth = 30
+        model.canvasHeight = 30
+        #expect(model.photoFrameRatio.height == 1)
+        #expect(model.photoFrameRatio.width < 1)
     }
 
     @Test

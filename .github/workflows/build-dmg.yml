@@ -6,6 +6,7 @@ on:
       - main
     tags:
       - "v*"
+      - "manual-1.6"
   workflow_dispatch:
 
 permissions:
@@ -67,3 +68,18 @@ jobs:
             --verify-tag \
             --notes-file updates/release-notes.md \
             --title "Photo_Editor ${GITHUB_REF_NAME#v}"
+
+      - name: Publish manual 1.6 download without switching the Sparkle feed
+        if: github.ref == 'refs/tags/manual-1.6'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$APP_VERSION" = "1.6"
+          # The build replaces the versioned DMG. Publish the exact locally verified copy.
+          git restore --source=HEAD -- "$DMG_PATH"
+          hdiutil verify "$DMG_PATH"
+          grep -F "$(shasum -a 256 "$DMG_PATH" | cut -d ' ' -f1)" updates/release-notes.md
+          gh release create "$GITHUB_REF_NAME" "$DMG_PATH" \
+            --verify-tag --prerelease --latest=false \
+            --notes-file updates/release-notes.md \
+            --title "Photo_Editor 1.6 — ручная установка / manual install"

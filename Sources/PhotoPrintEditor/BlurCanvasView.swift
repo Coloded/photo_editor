@@ -57,34 +57,42 @@ final class BlurImageView: NSView {
         dirtyRect.fill()
 
         guard let image else { return }
-        let rect = imageRect(for: image)
-        let page = pageRect(for: image)
+        let layout = previewLayout(for: image)
+        let page = layout.page
+        let placement = imagePlacement(for: image)
+        NSColor.white.setFill()
+        layout.paper.fill()
+        if page != layout.paper {
+            NSColor.systemGray.withAlphaComponent(0.55).setStroke()
+            NSBezierPath(rect: page.insetBy(dx: -0.5, dy: -0.5)).stroke()
+        }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: page).addClip()
-        NSColor.white.setFill()
-        page.fill()
-        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-
-        if let context = NSGraphicsContext.current?.cgContext {
-            for annotation in annotations {
-                AnnotationRenderer.draw(annotation, in: rect, context: context)
-            }
-            if let draftStart, let draftEnd, activeTool != .blur {
-                let draft = PhotoAnnotation(
-                    tool: activeTool,
-                    start: draftStart,
-                    end: draftEnd,
-                    color: AnnotationColor(drawingColor),
-                    relativeLineWidth: CGFloat(lineWidth) / 500
-                )
-                AnnotationRenderer.draw(draft, in: rect, context: context)
+        if let context = NSGraphicsContext.current?.cgContext,
+           let preview = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            context.interpolationQuality = .high
+            placement.draw(in: context) { rect in
+                context.draw(preview, in: rect)
+                for annotation in annotations {
+                    AnnotationRenderer.draw(annotation, in: rect, context: context)
+                }
+                if let draftStart, let draftEnd, activeTool != .blur {
+                    let draft = PhotoAnnotation(
+                        tool: activeTool,
+                        start: draftStart,
+                        end: draftEnd,
+                        color: AnnotationColor(drawingColor),
+                        relativeLineWidth: CGFloat(lineWidth) / 500
+                    )
+                    AnnotationRenderer.draw(draft, in: rect, context: context)
+                }
             }
         }
 
-        if let cursorPoint, rect.contains(cursorPoint) {
+        if let cursorPoint, placement.clip.contains(cursorPoint) {
             if activeTool == .blur {
-                let diameter = brushDiameter(in: rect)
+                let diameter = brushDiameter(in: placement.original)
                 let indicator = NSBezierPath(ovalIn: CGRect(
                     x: cursorPoint.x - diameter / 2,
                     y: cursorPoint.y - diameter / 2,
@@ -154,41 +162,42 @@ final class BlurImageView: NSView {
 
     private func paint(at point: CGPoint) {
         guard let image, let model else { return }
-        let rect = imageRect(for: image)
-        guard rect.contains(point), pageRect(for: image).contains(point) else { return }
+        let placement = imagePlacement(for: image)
+        guard let normalized = normalizedPoint(for: point) else { return }
 
         if let lastPaintPoint {
             let distance = hypot(point.x - lastPaintPoint.x, point.y - lastPaintPoint.y)
-            if distance < brushDiameter(in: rect) * 0.18 { return }
+            if distance < brushDiameter(in: placement.original) * 0.18 { return }
         }
         lastPaintPoint = point
 
-        let normalized = CGPoint(
-            x: (point.x - rect.minX) / rect.width,
-            y: (rect.maxY - point.y) / rect.height
-        )
         model.applyBlur(at: normalized)
     }
 
     private func normalizedPoint(for point: CGPoint) -> CGPoint? {
-        guard let image else { return nil }
-        let rect = imageRect(for: image)
-        guard rect.contains(point), pageRect(for: image).contains(point) else { return nil }
-        return CGPoint(
-            x: min(max((point.x - rect.minX) / rect.width, 0), 1),
-            y: min(max((rect.maxY - point.y) / rect.height, 0), 1)
-        )
+        guard let image, previewLayout(for: image).page.contains(point) else { return nil }
+        return imagePlacement(for: image).normalizedPoint(point)
     }
 
-    private func pageRect(for image: NSImage) -> CGRect {
-        let size = model?.validatedOutputSize ?? image.size
-        let scale = min(bounds.width / size.width, bounds.height / size.height)
-        let width = size.width * scale, height = size.height * scale
-        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+    func previewLayout(for image: NSImage) -> (paper: CGRect, page: CGRect) {
+        let valid = model?.validatedOutputSize != nil
+        let size = valid ? (model?.outputPoints ?? image.size) : image.size
+        let paper = valid && model?.zoomToOutput == false ? (model?.previewPaper ?? size) : size
+        let scale = min(max(0, bounds.width - 32) / paper.width, max(0, bounds.height - 32) / paper.height)
+        func centered(_ dimensions: CGSize) -> CGRect {
+            let width = dimensions.width * scale, height = dimensions.height * scale
+            return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        }
+        let sheet = centered(paper)
+        let position = model?.sheetPosition ?? .center
+        return (sheet, position.place(centered(size).size, in: sheet))
     }
 
-    private func imageRect(for image: NSImage) -> CGRect {
-        PrintGeometry.imageRect(source: image.size, page: pageRect(for: image), mode: model?.resizeMode ?? .fill)
+    private func imagePlacement(for image: NSImage) -> PhotoPlacement {
+        let page = previewLayout(for: image).page
+        let frame = model?.photoFrame(in: page) ?? page
+        let source = model?.sourcePixelSize ?? image.size
+        return (model?.photoEdits ?? PhotoEdits()).placement(source: source, frame: frame, mode: model?.resizeMode ?? .fill)
     }
 
     private func brushDiameter(in imageRect: CGRect) -> CGFloat {

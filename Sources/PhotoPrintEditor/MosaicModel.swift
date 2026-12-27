@@ -65,19 +65,33 @@ struct MosaicItem: Identifiable {
     let image: NSImage
     let cgImage: CGImage
     var frameMM: CGRect
+    var edits = PhotoEdits()
+    var manualOrientation = false
+    var sourceSize: CGSize { CGSize(width: cgImage.width, height: cgImage.height) }
 }
 
 @MainActor
 final class MosaicModel: ObservableObject {
     @Published var items: [MosaicItem] = []
     @Published var selectedItemID: UUID?
-    @Published var paperPresetID = "a4"
-    @Published var isLandscape = false
+    @Published var paperPresetID = "a4" { didSet { if uniformSize { arrangeGrid() } } }
+    @Published var isLandscape = false { didSet { if uniformSize { arrangeGrid() } } }
     @Published var layoutMode: MosaicLayoutMode = .grid
+    @Published var uniformSize = false {
+        didSet {
+            if uniformSize { layoutMode = .grid }
+            arrangeGrid()
+        }
+    }
+    @Published var photoSideAMM: Double = 40 { didSet { if uniformSize { arrangeGrid() } } }
+    @Published var photoSideBMM: Double = 50 { didSet { if uniformSize { arrangeGrid() } } }
+    @Published var photosLandscape = false { didSet { if uniformSize { arrangeGrid() } } }
+    @Published var cropUniformPhotos = false
+    @Published private(set) var groupScale: Double = 100
     @Published var snapEnabled = true
     @Published var dpi = 300
-    @Published var marginMM: CGFloat = 10
-    @Published var gapMM: CGFloat = 4
+    @Published var marginMM: CGFloat = 10 { didSet { if uniformSize { arrangeGrid() } } }
+    @Published var gapMM: CGFloat = 4 { didSet { if uniformSize { arrangeGrid() } } }
     @Published var exportFormat: MosaicExportFormat = .pdf
     @Published var jpegQuality = 0.92
     @Published var statusMessage = localized(
@@ -85,6 +99,71 @@ final class MosaicModel: ObservableObject {
         "Drop multiple photos onto the sheet"
     )
     @Published var isDropTargeted = false
+
+    var fillsPhotoFrames: Bool { uniformSize && cropUniformPhotos }
+
+    private var groupBounds: CGRect {
+        items.reduce(CGRect.null) { $0.union($1.frameMM) }
+    }
+
+    var maximumGroupScale: Double {
+        guard !items.isEmpty else { return 100 }
+        let paper = paperSizeMM
+        if uniformSize, let base = uniformBaseSize {
+            let width = paper.width - 2 * marginMM
+            let height = paper.height - 2 * marginMM
+            let largest = (1...items.count).map { columns in
+                let rows = (items.count + columns - 1) / columns
+                return min((width - CGFloat(columns - 1) * gapMM) / (CGFloat(columns) * base.width),
+                           (height - CGFloat(rows - 1) * gapMM) / (CGFloat(rows) * base.height))
+            }.max() ?? 1
+            return max(100, (largest * 100).rounded(.down), groupScale)
+        }
+        if layoutMode == .free, !groupBounds.isEmpty {
+            return max(groupScale, (groupScale * min(paper.width / groupBounds.width,
+                                                     paper.height / groupBounds.height)).rounded(.down))
+        }
+        return max(100, groupScale)
+    }
+
+    func setGroupScale(_ percent: Double) {
+        let next = min(max(5, percent), maximumGroupScale)
+        if layoutMode == .free, !uniformSize, !groupBounds.isEmpty {
+            let bounds = groupBounds
+            let factor = next / groupScale
+            let size = CGSize(width: bounds.width * factor, height: bounds.height * factor)
+            let paper = paperSizeMM
+            let x = min(max(0, bounds.midX - size.width / 2), max(0, paper.width - size.width))
+            let y = min(max(0, bounds.midY - size.height / 2), max(0, paper.height - size.height))
+            for index in items.indices {
+                let previous = items[index].frameMM
+                items[index].frameMM = CGRect(x: x + (previous.minX - bounds.minX) * factor,
+                                              y: y + (previous.minY - bounds.minY) * factor,
+                                              width: previous.width * factor, height: previous.height * factor)
+            }
+        }
+        groupScale = next
+        if layoutMode == .grid || uniformSize { arrangeGrid() }
+    }
+
+    func resetSettings() {
+        uniformSize = false
+        paperPresetID = "a4"
+        isLandscape = false
+        layoutMode = .grid
+        photoSideAMM = 40
+        photoSideBMM = 50
+        photosLandscape = false
+        cropUniformPhotos = false
+        groupScale = 100
+        snapEnabled = true
+        marginMM = 10
+        gapMM = 4
+        dpi = 300
+        exportFormat = .pdf
+        jpegQuality = 0.92
+        arrangeGrid()
+    }
 
     var selectedPaper: PaperPreset {
         PaperPreset.all.first(where: { $0.id == paperPresetID }) ?? PaperPreset.all[2]
@@ -107,7 +186,12 @@ final class MosaicModel: ObservableObject {
                                dpi: dpi, maximumSide: 40_000, maximumPixels: 220_000_000)
     }
     var outputPixelSize: CGSize { validRasterSize ?? .zero }
-    var canSave: Bool { !items.isEmpty && pendingImports == 0 && !isExporting && (exportFormat == .pdf || validRasterSize != nil) }
+    var canSave: Bool {
+        canPrint && (exportFormat == .pdf || validRasterSize != nil)
+    }
+    var canPrint: Bool {
+        !items.isEmpty && (!uniformSize || items.count <= uniformCapacity) && pendingImports == 0 && !isExporting
+    }
     var outputDescription: String {
         if exportFormat == .pdf {
             return "PDF · \(Int(paperSizeMM.width)) × \(Int(paperSizeMM.height)) " + localized("мм · оригиналы", "mm · original images")
@@ -120,6 +204,13 @@ final class MosaicModel: ObservableObject {
         guard let selectedItemID,
               let item = items.first(where: { $0.id == selectedItemID }) else { return nil }
         return item.sourceURL.lastPathComponent
+    }
+
+    func updatePhoto(_ id: UUID, edits: PhotoEdits) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].edits = edits
+        items[index].manualOrientation = true
+        if layoutMode == .grid { arrangeGrid() }
     }
 
     var estimatedFileSizeText: String {
@@ -213,7 +304,7 @@ final class MosaicModel: ObservableObject {
     }
 
     func scaleSelected(by requestedFactor: CGFloat) {
-        guard let selectedItemID,
+        guard !uniformSize, let selectedItemID,
               let index = items.firstIndex(where: { $0.id == selectedItemID }) else { return }
         beginManualEditing()
 
@@ -379,7 +470,7 @@ final class MosaicModel: ObservableObject {
     private var gridMetrics: (columns: Int, rows: Int, margin: CGFloat, gap: CGFloat) {
         let count = max(1, items.count)
         let paper = paperSizeMM
-        let columns = max(1, Int(ceil(sqrt(Double(count) * Double(paper.width / paper.height)))))
+        let columns = min(count, max(1, Int(ceil(sqrt(Double(count) * Double(paper.width / paper.height))))))
         let rows = max(1, Int(ceil(Double(count) / Double(columns))))
         let margin = min(max(0, marginMM), min(paper.width, paper.height) * 0.45)
         let maxGapX = columns > 1 ? max(0, (paper.width - 2 * margin - CGFloat(columns)) / CGFloat(columns - 1)) : gapMM
@@ -388,6 +479,17 @@ final class MosaicModel: ObservableObject {
     }
 
     var gridNotice: String? {
+        if uniformSize {
+            guard uniformGrid != nil else {
+                return localized("Укажите размер каждой стороны от 1 до 1200 мм.",
+                                 "Enter a size from 1 to 1200 mm for each side.")
+            }
+            let capacity = uniformCapacity
+            return items.count > capacity || capacity == 0
+                ? localized("Помещается \(capacity) из \(items.count) фото. Уменьшите размер, поля или интервал либо выберите лист больше.",
+                            "Fits \(capacity) of \(items.count) photos. Reduce the size, margins or gap, or choose a larger sheet.")
+                : nil
+        }
         let actual = gridMetrics.gap
         guard !items.isEmpty, layoutMode == .grid, actual + 0.01 < gapMM else { return nil }
         return localized("Интервал уменьшен до \(Double(actual).formatted(.number.precision(.fractionLength(0...1)))) мм, чтобы фото поместились",
@@ -396,19 +498,72 @@ final class MosaicModel: ObservableObject {
 
     func arrangeGrid() {
         guard !items.isEmpty else { return }
+        if uniformSize {
+            let grid = uniformGrid
+            let capacity = uniformCapacity
+            for index in items.indices {
+                if let grid, index < capacity {
+                    items[index].frameMM = CGRect(
+                        x: marginMM + CGFloat(index % grid.columns) * (grid.size.width + gapMM),
+                        y: marginMM + CGFloat(index / grid.columns) * (grid.size.height + gapMM),
+                        width: grid.size.width, height: grid.size.height
+                    )
+                } else {
+                    items[index].frameMM = .zero
+                }
+            }
+            return
+        }
         let paper = paperSizeMM
+        if groupScale > 100 { groupScale = 100 }
         let (columns, rows, margin, gap) = gridMetrics
         let cellWidth = (paper.width - margin * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
         let cellHeight = (paper.height - margin * 2 - gap * CGFloat(rows - 1)) / CGFloat(rows)
         for index in items.indices {
-            let ratio = CGFloat(items[index].cgImage.width) / CGFloat(items[index].cgImage.height)
-            let width = min(cellWidth, cellHeight * ratio)
+            let image = items[index].edits.croppedSize(items[index].sourceSize)
+            let ratio = image.width / image.height
+            let width = min(cellWidth, cellHeight * ratio) * min(1, groupScale / 100)
             let height = width / ratio
             items[index].frameMM = CGRect(
                 x: margin + CGFloat(index % columns) * (cellWidth + gap) + (cellWidth - width) / 2,
                 y: margin + CGFloat(index / columns) * (cellHeight + gap) + (cellHeight - height) / 2,
                 width: width, height: height)
         }
+    }
+
+    private var uniformBaseSize: CGSize? {
+        guard (1...1200).contains(photoSideAMM), (1...1200).contains(photoSideBMM) else { return nil }
+        let shortSide = min(photoSideAMM, photoSideBMM)
+        let longSide = max(photoSideAMM, photoSideBMM)
+        return CGSize(width: photosLandscape ? longSide : shortSide,
+                      height: photosLandscape ? shortSide : longSide)
+    }
+
+    private var uniformGrid: (size: CGSize, columns: Int, rows: Int)? {
+        guard let base = uniformBaseSize else { return nil }
+        let size = CGSize(width: base.width * groupScale / 100, height: base.height * groupScale / 100)
+        let paper = paperSizeMM
+        let width = max(0, paper.width - 2 * marginMM)
+        let height = max(0, paper.height - 2 * marginMM)
+        let columns = Int(((width + gapMM + 1e-8) / (size.width + gapMM)).rounded(.down))
+        let rows = Int(((height + gapMM + 1e-8) / (size.height + gapMM)).rounded(.down))
+        return (size, columns, rows)
+    }
+
+    private var uniformCapacity: Int {
+        uniformGrid.map { $0.columns * $0.rows } ?? 0
+    }
+
+    func rotatesPhoto(_ item: MosaicItem) -> Bool {
+        let image = item.edits.croppedSize(item.sourceSize)
+        // A manual rotation takes precedence, so both rotate buttons remain usable in the fixed-size layout.
+        return uniformSize && !item.manualOrientation && image.width != image.height && (image.width > image.height) != photosLandscape
+    }
+
+    func displayedEdits(_ item: MosaicItem) -> PhotoEdits {
+        var edits = item.edits
+        if rotatesPhoto(item) { edits.rotate(clockwise: true) }
+        return edits
     }
 
     func autoArrange() {
@@ -463,10 +618,34 @@ final class MosaicModel: ObservableObject {
         isExporting = true
         defer { isExporting = false }
         statusMessage = localized("Сохранение…", "Saving…")
-        let snapshot = MosaicExportSnapshot(items: items.map { .init(image: $0.cgImage, frame: $0.frameMM) },
+        let snapshot = exportSnapshot
+        try await Task.detached(priority: .userInitiated) { try snapshot.write(to: url) }.value
+    }
+
+    func printSheet() {
+        guard canPrint else { return }
+        let snapshot = exportSnapshot
+        isExporting = true
+        statusMessage = localized("Подготовка к печати…", "Preparing to print…")
+        Task {
+            defer { isExporting = false }
+            do {
+                let pdf = try await Task.detached(priority: .userInitiated) { try snapshot.pdfData() }.value
+                try PrintSupport.showDialog(data: pdf, title: localized("Мозаика", "Mosaic"))
+                refreshLanguage()
+            } catch {
+                statusMessage = error.localizedDescription
+                NSSound.beep()
+            }
+        }
+    }
+
+    private var exportSnapshot: MosaicExportSnapshot {
+        MosaicExportSnapshot(items: items.map {
+            .init(image: $0.cgImage, frame: $0.frameMM, fillsFrame: fillsPhotoFrames, edits: displayedEdits($0))
+        },
                                             paper: paperSizeMM, pixels: validRasterSize,
                                             format: exportFormat, dpi: dpi, quality: jpegQuality)
-        try await Task.detached(priority: .userInitiated) { try snapshot.write(to: url) }.value
     }
 }
 
@@ -487,7 +666,12 @@ enum MosaicGeometry {
 }
 
 struct MosaicExportSnapshot: @unchecked Sendable {
-    struct Item { let image: CGImage; let frame: CGRect }
+    struct Item {
+        let image: CGImage
+        let frame: CGRect
+        var fillsFrame = false
+        var edits = PhotoEdits()
+    }
     let items: [Item]
     let paper: CGSize
     let pixels: CGSize?
@@ -504,27 +688,21 @@ struct MosaicExportSnapshot: @unchecked Sendable {
             let frame = CGRect(x: item.frame.minX * sx, y: size.height - item.frame.maxY * sy,
                                width: item.frame.width * sx, height: item.frame.height * sy)
             guard frame.width > 0, frame.height > 0 else { continue }
-            let scale = min(frame.width / CGFloat(item.image.width), frame.height / CGFloat(item.image.height))
-            let width = CGFloat(item.image.width) * scale, height = CGFloat(item.image.height) * scale
-            context.saveGState()
-            context.clip(to: frame)
-            context.draw(item.image, in: CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height))
-            context.restoreGState()
+            let source = CGSize(width: item.image.width, height: item.image.height)
+            item.edits.placement(source: source, frame: frame, mode: item.fillsFrame ? .fill : .fit)
+                .draw(in: context) { context.draw(item.image, in: $0) }
         }
+    }
+
+    func pdfData() throws -> Data {
+        let size = CGSize(width: paper.width / 25.4 * 72, height: paper.height / 25.4 * 72)
+        return try PrintSupport.page(size: size) { draw(in: $0, size: size) }
     }
 
     func write(to url: URL) throws {
         try AtomicFileWriter.write(to: url) { temporary in
             if format == .pdf {
-                let data = NSMutableData()
-                guard let consumer = CGDataConsumer(data: data) else { throw ExportError.writeFailed }
-                var page = CGRect(x: 0, y: 0, width: paper.width / 25.4 * 72, height: paper.height / 25.4 * 72)
-                guard let context = CGContext(consumer: consumer, mediaBox: &page, nil) else { throw ExportError.writeFailed }
-                context.beginPDFPage(nil)
-                draw(in: context, size: page.size)
-                context.endPDFPage()
-                context.closePDF()
-                try (data as Data).write(to: temporary)
+                try pdfData().write(to: temporary)
             } else {
                 guard let pixels, let space = CGColorSpace(name: CGColorSpace.sRGB),
                       let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height),

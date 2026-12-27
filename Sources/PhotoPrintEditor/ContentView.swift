@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum WorkspaceSection: String, CaseIterable, Identifiable {
+enum WorkspaceSection: String, CaseIterable, Identifiable {
     case editor = "Одно фото"
     case mosaic = "Мозаика"
 
@@ -18,9 +18,9 @@ private enum WorkspaceSection: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @EnvironmentObject private var settings: AppSettings
-    @State private var section: WorkspaceSection = .editor
-    @StateObject private var editorModel = EditorModel()
-    @StateObject private var mosaicModel = MosaicModel()
+    @Binding var section: WorkspaceSection
+    @ObservedObject var editorModel: EditorModel
+    @ObservedObject var mosaicModel: MosaicModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -89,10 +89,27 @@ private struct SinglePhotoEditorView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Photo_Editor")
                         .font(.title2.weight(.semibold))
-                    Text(settings.text("Размер для печати и редактирование", "Print sizing and editing"))
-                        .foregroundStyle(.secondary)
+                    if model.previewImage != nil, model.validatedOutputSize != nil {
+                        let paper = model.previewPaper
+                        let label = model.zoomToOutput ? settings.text("Увеличено", "Zoomed")
+                            : settings.text("Лист", "Paper") + " \(Int((paper.width * 25.4 / 72).rounded())) × \(Int((paper.height * 25.4 / 72).rounded())) " + settings.text("мм", "mm")
+                        Text(label).foregroundStyle(.secondary)
+                    } else {
+                        Text(settings.text("Размер для печати и редактирование", "Print sizing and editing"))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
+                if let image = model.previewImage {
+                    Button {
+                        model.zoomToOutput.toggle()
+                    } label: {
+                        Image(systemName: model.zoomToOutput ? "minus.magnifyingglass" : "plus.magnifyingglass")
+                    }
+                    .help(model.zoomToOutput ? settings.text("Показать лист", "Show paper") : settings.text("Увеличить для редактирования", "Zoom to edit"))
+                    .onChange(of: model.outputPoints) { _ in model.zoomToOutput = false }
+                    PhotoCropControls(image: image, edits: model.photoEdits) { model.photoEdits = $0 }
+                }
                 Button {
                     isImporterPresented = true
                 } label: {
@@ -154,10 +171,47 @@ private struct SinglePhotoEditorView: View {
         .frame(minWidth: 600)
     }
 
+    private var positionPicker: some View {
+        let names = [
+            settings.text("Сверху слева", "Top left"), settings.text("Сверху", "Top"), settings.text("Сверху справа", "Top right"),
+            settings.text("Слева", "Left"), settings.text("По центру", "Center"), settings.text("Справа", "Right"),
+            settings.text("Снизу слева", "Bottom left"), settings.text("Снизу", "Bottom"), settings.text("Снизу справа", "Bottom right")
+        ]
+        let icons = ["arrow.up.left", "arrow.up", "arrow.up.right", "arrow.left", "circle.fill",
+                     "arrow.right", "arrow.down.left", "arrow.down", "arrow.down.right"]
+        return HStack {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(settings.text("Положение на листе", "Position on paper"))
+                Text(names[model.sheetPosition.rawValue]).foregroundStyle(.secondary)
+            }
+            Spacer()
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: 4), count: 3), spacing: 4) {
+                ForEach(SheetPosition.allCases, id: \.self) { position in
+                    let selected = model.sheetPosition == position
+                    Button {
+                        model.sheetPosition = position
+                        model.zoomToOutput = false
+                    } label: {
+                        Image(systemName: icons[position.rawValue])
+                            .frame(width: 32, height: 24)
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .background(selected ? Color.accentColor : Color.secondary.opacity(0.15),
+                                        in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                    .help(names[position.rawValue])
+                    .accessibilityLabel(names[position.rawValue])
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .frame(width: 104)
+        }
+    }
+
     private var settingsPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                panelHeader(settings.text("Размер печати", "Print size"), systemImage: "ruler")
+                panelHeader(settings.text("Размер фотографии", "Photo size"), systemImage: "ruler")
 
                 Picker(settings.text("Стандартный размер", "Standard size"), selection: Binding(
                     get: { model.selectedPresetID },
@@ -180,6 +234,8 @@ private struct SinglePhotoEditorView: View {
                     numberField(settings.text("Ширина", "Width"), value: $model.width)
                     numberField(settings.text("Высота", "Height"), value: $model.height)
                 }
+
+                positionPicker
 
                 Button {
                     model.swapDimensions()
@@ -209,6 +265,26 @@ private struct SinglePhotoEditorView: View {
 
                 Picker(settings.text("Кадрирование", "Cropping"), selection: $model.resizeMode) {
                     ForEach(ResizeMode.allCases) { Text($0.displayName(settings.language)).tag($0) }
+                }
+                if model.resizeMode == .fill {
+                    Text(settings.text("При разных пропорциях края будут обрезаны. Чтобы сохранить весь кадр, выберите «Вписать с полями».",
+                                       "If aspect ratios differ, the edges are cut off. Choose Fit with margins to keep the whole image."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Divider()
+                panelHeader(settings.text("Полотно", "Canvas"), systemImage: "rectangle")
+                Toggle(settings.text("Отдельный размер полотна", "Separate canvas size"), isOn: $model.customCanvas)
+                if model.customCanvas {
+                    HStack(spacing: 12) {
+                        numberField(settings.text("Ширина", "Width"), value: $model.canvasWidth, changesPreset: false)
+                        numberField(settings.text("Высота", "Height"), value: $model.canvasHeight, changesPreset: false)
+                    }
+                    Text(settings.text("В режиме «Вписать с полями» снимок целиком помещается на полотне.",
+                                       "Fit with margins keeps the whole photo on the canvas."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
 
                 Divider()
@@ -320,16 +396,26 @@ private struct SinglePhotoEditorView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Button {
-                    model.save()
-                } label: {
-                    Label(settings.text("Сохранить как…", "Save as…"), systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
+                HStack {
+                    Button {
+                        model.save()
+                    } label: {
+                        Label(settings.text("Сохранить как…", "Save as…"), systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(!model.canSave)
+                    .keyboardShortcut("s", modifiers: .command)
+                    Button {
+                        model.printPhoto()
+                    } label: {
+                        Label(settings.text("Печать…", "Print…"), systemImage: "printer")
+                    }
+                    .controlSize(.large)
+                    .disabled(!model.canSave)
+                    .keyboardShortcut("p", modifiers: .command)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!model.canSave)
-                .keyboardShortcut("s", modifiers: .command)
             }
             .padding(22)
         }
@@ -342,13 +428,13 @@ private struct SinglePhotoEditorView: View {
             .font(.headline)
     }
 
-    private func numberField(_ title: String, value: Binding<Double>) -> some View {
+    private func numberField(_ title: String, value: Binding<Double>, changesPreset: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 5) {
                 TextField(title, value: Binding(get: { value.wrappedValue }, set: {
                     value.wrappedValue = $0
-                    model.markSizeAsCustom()
+                    if changesPreset { model.markSizeAsCustom() }
                 }), format: .number.precision(.fractionLength(0...2)))
                     .textFieldStyle(.roundedBorder)
                 Text(model.unit.displayName(settings.language)).foregroundStyle(.secondary)

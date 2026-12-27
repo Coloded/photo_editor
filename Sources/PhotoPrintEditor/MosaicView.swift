@@ -98,8 +98,16 @@ struct MosaicView: View {
     private var settingsPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Label(settings.text("Лист", "Sheet"), systemImage: "doc")
-                    .font(.headline)
+                HStack {
+                    Label(settings.text("Лист", "Sheet"), systemImage: "doc")
+                        .font(.headline)
+                    Spacer()
+                    Button(settings.text("Сбросить настройки", "Reset settings")) {
+                        model.resetSettings()
+                    }
+                    .help(settings.text("Вернуть настройки мозаики по умолчанию. Фото сохранятся.",
+                                        "Restore mosaic defaults and keep the photos."))
+                }
 
                 Picker(settings.text("Формат", "Format"), selection: $model.paperPresetID) {
                     ForEach(PaperPreset.all) { paper in
@@ -119,8 +127,35 @@ struct MosaicView: View {
                     ForEach(MosaicLayoutMode.allCases) { Text($0.displayName(settings.language)).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .disabled(model.uniformSize)
                 .onChange(of: model.layoutMode) { mode in
                     if mode == .grid { model.arrangeGrid() }
+                }
+
+                Toggle(settings.text("Одинаковый размер фото", "Same size for all photos"), isOn: $model.uniformSize)
+
+                if model.uniformSize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            photoSideField(settings.text("Сторона 1, мм", "Side 1, mm"), value: $model.photoSideAMM)
+                            photoSideField(settings.text("Сторона 2, мм", "Side 2, mm"), value: $model.photoSideBMM)
+                        }
+                        Picker(settings.text("Ориентация фото", "Photo orientation"), selection: $model.photosLandscape) {
+                            Text(settings.text("Вертикально", "Portrait")).tag(false)
+                            Text(settings.text("Горизонтально", "Landscape")).tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        Picker(settings.text("Кадрирование", "Framing"), selection: $model.cropUniformPhotos) {
+                            Text(settings.text("Целиком, без обрезки", "Fit without cropping")).tag(false)
+                            Text(settings.text("Заполнить с обрезкой", "Fill and crop")).tag(true)
+                        }
+                        Text(settings.text(
+                            "Фото поворачиваются на 90° при необходимости. При вписывании целиком в рамке могут остаться белые поля.",
+                            "Photos turn 90° as needed. Fitting the whole photo may leave white margins in its frame."
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
                 }
 
                 if !model.items.isEmpty {
@@ -162,7 +197,31 @@ struct MosaicView: View {
                             .padding(.vertical, 3)
                         }
                     }
+                    if let selected = model.items.first(where: { $0.id == model.selectedItemID }) {
+                        PhotoCropControls(image: selected.image, edits: model.displayedEdits(selected)) {
+                            model.updatePhoto(selected.id, edits: $0)
+                        }
+                        .id(selected.id)
+                    }
                 }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(settings.text("Масштаб всех фото", "Scale all photos"))
+                        Spacer()
+                        Text("\(Int(model.groupScale.rounded()))%").foregroundStyle(.secondary)
+                    }
+                    Slider(value: Binding(get: { model.groupScale }, set: { model.setGroupScale($0) }),
+                           in: 5...max(6, model.maximumGroupScale), step: 1)
+                        .accessibilityLabel(settings.text("Масштаб всех фото", "Scale all photos"))
+                    if model.uniformSize {
+                        Text(settings.text("100% соответствует размерам, указанным выше.",
+                                           "100% uses the photo dimensions entered above."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(model.items.isEmpty)
 
                 if model.layoutMode == .grid {
                     HStack {
@@ -289,20 +348,39 @@ struct MosaicView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Button {
-                    model.save()
-                } label: {
-                    Label(settings.text("Сохранить лист как…", "Save sheet as…"), systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
+                HStack {
+                    Button {
+                        model.save()
+                    } label: {
+                        Label(settings.text("Сохранить лист…", "Save sheet…"), systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(!model.canSave)
+                    Button {
+                        model.printSheet()
+                    } label: {
+                        Label(settings.text("Печать…", "Print…"), systemImage: "printer")
+                    }
+                    .controlSize(.large)
+                    .disabled(!model.canPrint)
+                    .keyboardShortcut("p", modifiers: .command)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!model.canSave)
             }
             .padding(22)
         }
         .frame(width: 340)
         .background(.ultraThinMaterial)
+    }
+
+    private func photoSideField(_ title: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            TextField(title, value: value, format: .number.precision(.fractionLength(0...3)))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+        }
     }
 
     private func compactSlider(
