@@ -1,19 +1,15 @@
-Ручная установка / Manual installation · Apple Silicon · macOS 13+
+### Photo_Editor 1.6.1 · Apple Silicon · macOS 13+
 
-SHA-256 `770da67cd3d9521d3092559c72eab48550c2ea645d45344947b0182e09baaec1`
+**Ручная установка.** Откройте DMG и перетащите Photo_Editor в «Программы». Автоматические обновления остаются на версии 1.5.1.
 
-### Русский
+- В обоих режимах формат листа выбирается отдельно от формата фотографии. Ручной ввод доступен в пункте «Произвольный».
+- При добавлении второго снимка редактор переходит в мозаику. На A4 помещаются две фотографии A5 или четыре A6.
+- Добавлены обрезка, поворот, масштабирование мозаики, девять положений на листе и печать через ⌘P.
+- Окно редактора можно вернуть через Dock или ⌘N.
 
-- В режиме «Одно фото» виден размер фотографии относительно листа. Под полями размера можно выбрать одно из девяти положений для печати.
-- Добавлены ручная обрезка, поворот в обе стороны и отдельный размер полотна. В автоматическом режиме изображения с пропорциями A4 открываются в формате A4.
-- В мозаике можно задать общий размер и ориентацию снимков, изменить масштаб всей группы, выбрать вписывание или обрезку и сбросить настройки без удаления фотографий.
-- В обоих режимах можно печатать без сохранения файла через «Печать…» или ⌘P.
-- Закрытое или свёрнутое окно можно вернуть через Dock или ⌘N с сохранением работы до выхода из программы.
+**Manual installation.** Open the DMG and drag Photo_Editor into Applications. Automatic updates remain on version 1.5.1.
 
-### English
-
-- Preview the photo at its size relative to the sheet and choose one of nine print positions.
-- Crop and rotate photos, set a separate canvas size, and automatically recognize A4 proportions.
-- Set a uniform mosaic size and orientation, scale the group, fit or crop images, and reset settings while keeping photos.
-- Print directly from either workspace with ⌘P.
-- Restore the editor from the Dock or with ⌘N. Both workspaces stay available until you quit the app.
+- Choose paper and photo sizes separately in both modes. Select Custom for manual dimensions.
+- Drop another photo to start a mosaic. Fit two A5 or four A6 photos on A4.
+- Crop, rotate, scale mosaics, choose one of nine print positions and print with ⌘P.
+- Restore the editor window from the Dock or with ⌘N.

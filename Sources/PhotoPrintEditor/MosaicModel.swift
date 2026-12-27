@@ -61,6 +61,7 @@ enum MosaicExportFormat: String, CaseIterable, Identifiable {
 
 struct MosaicItem: Identifiable {
     let id = UUID()
+    var editorImageID: UUID?
     let sourceURL: URL
     let image: NSImage
     let cgImage: CGImage
@@ -74,15 +75,20 @@ struct MosaicItem: Identifiable {
 final class MosaicModel: ObservableObject {
     @Published var items: [MosaicItem] = []
     @Published var selectedItemID: UUID?
-    @Published var paperPresetID = "a4" { didSet { if uniformSize { arrangeGrid() } } }
-    @Published var isLandscape = false { didSet { if uniformSize { arrangeGrid() } } }
+    @Published var paperPresetID = "a4" { didSet { updatePhotoPresetForSheet() } }
+    @Published var isLandscape = false { didSet { updatePhotoPresetForSheet() } }
     @Published var layoutMode: MosaicLayoutMode = .grid
     @Published var uniformSize = false {
         didSet {
-            if uniformSize { layoutMode = .grid }
+            if uniformSize {
+                layoutMode = .grid
+                groupScale = 100
+                updatePhotoPresetForSheet()
+            }
             arrangeGrid()
         }
     }
+    @Published private(set) var photoPresetID = "doc_40x50"
     @Published var photoSideAMM: Double = 40 { didSet { if uniformSize { arrangeGrid() } } }
     @Published var photoSideBMM: Double = 50 { didSet { if uniformSize { arrangeGrid() } } }
     @Published var photosLandscape = false { didSet { if uniformSize { arrangeGrid() } } }
@@ -148,6 +154,7 @@ final class MosaicModel: ObservableObject {
 
     func resetSettings() {
         uniformSize = false
+        photoPresetID = "doc_40x50"
         paperPresetID = "a4"
         isLandscape = false
         layoutMode = .grid
@@ -163,6 +170,53 @@ final class MosaicModel: ObservableObject {
         exportFormat = .pdf
         jpegQuality = 0.92
         arrangeGrid()
+    }
+
+    var photoPresets: [PrintPreset] {
+        let sheets = PaperPreset.all.map {
+            PrintPreset(id: $0.id, name: $0.name, widthMM: $0.widthMM, heightMM: $0.heightMM, category: "ISO")
+        }
+        let photos = PrintPreset.all.filter { $0.id.hasPrefix("doc_") || $0.id.hasPrefix("photo_") }
+        let paper = selectedPaper
+        return (sheets + photos).filter { $0.widthMM <= paper.widthMM && $0.heightMM <= paper.heightMM }
+    }
+
+    private func updatePhotoPresetForSheet() {
+        guard uniformSize else { return }
+        if photoPresetID == "custom" {
+            arrangeGrid()
+        } else {
+            let fits = photoPresets.contains { $0.id == photoPresetID }
+            applyPhotoPreset(fits ? photoPresetID : selectedPaper.id)
+        }
+    }
+
+    func applyPhotoPreset(_ id: String) {
+        if id == "custom" {
+            photoPresetID = id
+            groupScale = 100
+            arrangeGrid()
+            return
+        }
+        guard let preset = photoPresets.first(where: { $0.id == id }) else { return }
+        photoPresetID = id
+        groupScale = 100
+        photoSideAMM = preset.widthMM
+        photoSideBMM = preset.heightMM
+        let paper = paperSizeMM
+        // ISO tiles need the full sheet, e.g. two 210 × 148 mm frames on A4.
+        if preset.category == "ISO" {
+            marginMM = 0
+            gapMM = 0
+        } else {
+            let room = min(selectedPaper.widthMM - preset.widthMM, selectedPaper.heightMM - preset.heightMM)
+            marginMM = min(marginMM, floor(room / 2))
+        }
+        let vertical = gridForSize(CGSize(width: preset.widthMM, height: preset.heightMM))
+        let horizontal = gridForSize(CGSize(width: preset.heightMM, height: preset.widthMM))
+        let portraitCount = vertical.columns * vertical.rows
+        let landscapeCount = horizontal.columns * horizontal.rows
+        photosLandscape = portraitCount == landscapeCount ? paper.width > paper.height : landscapeCount > portraitCount
     }
 
     var selectedPaper: PaperPreset {
@@ -280,16 +334,92 @@ final class MosaicModel: ObservableObject {
         }
     }
 
+    func includeEditorPhoto(_ editor: EditorModel) throws {
+        guard !isExporting else { throw ExportError.renderFailed }
+        if items.isEmpty {
+            paperPresetID = editor.paperPresetID
+            isLandscape = editor.previewPaper.width > editor.previewPaper.height
+            layoutMode = .grid
+            let id = editor.selectedPresetID.replacingOccurrences(of: "paper_", with: "")
+            uniformSize = id != "auto"
+            if uniformSize {
+                applyPhotoPreset(id)
+                if id == "custom" {
+                    photoSideAMM = editor.unit.inches(from: editor.width) * 25.4
+                    photoSideBMM = editor.unit.inches(from: editor.height) * 25.4
+                    photosLandscape = editor.width > editor.height
+                }
+                cropUniformPhotos = editor.resizeMode == .fill
+            } else {
+                groupScale = 100
+            }
+        }
+        guard !items.contains(where: { $0.editorImageID == editor.imageID }),
+              let image = try editor.imageForMosaic() else { return }
+        try appendImage(image)
+        let index = items.count - 1
+        items[index].editorImageID = editor.imageID
+        items[index].edits = editor.photoEdits
+        items[index].manualOrientation = editor.photoEdits.turns != 0
+        if layoutMode == .grid { arrangeGrid() }
+    }
+
+    private func availableFrame(_ frame: CGRect) -> CGRect? {
+        let bounds = CGRect(origin: .zero, size: paperSizeMM)
+        let xs = Set([frame.minX, 0] + items.map { $0.frameMM.maxX + gapMM }).sorted()
+        let ys = Set([frame.minY, 0] + items.map { $0.frameMM.maxY + gapMM }).sorted()
+        for y in ys where y + frame.height <= bounds.height {
+            for x in xs where x + frame.width <= bounds.width {
+                let candidate = CGRect(origin: CGPoint(x: x, y: y), size: frame.size)
+                if !items.contains(where: { !$0.frameMM.intersection(candidate).isEmpty }) { return candidate }
+            }
+        }
+        return nil
+    }
+
+    func choosePhotoFormat(_ id: String) {
+        uniformSize = id != "auto"
+        if uniformSize {
+            applyPhotoPreset(id)
+            if id != "custom" { fitAddedPhotos() }
+        }
+    }
+
+    private func fitAddedPhotos() {
+        guard uniformSize, items.count > uniformCapacity else { return }
+        // Step down through ISO formats before falling back to a proportional grid.
+        if let index = PaperPreset.all.firstIndex(where: { $0.id == photoPresetID }) {
+            for smaller in PaperPreset.all.prefix(index).reversed() {
+                applyPhotoPreset(smaller.id)
+                if items.count <= uniformCapacity { return }
+            }
+        }
+        groupScale = 100
+        uniformSize = false
+    }
+
     func appendImage(_ loaded: ImportedImage) throws {
         let pixels = items.reduce(0) { $0 + $1.cgImage.width * $1.cgImage.height }
         guard items.count < ImageLimits.mosaicItems,
               pixels + loaded.image.width * loaded.image.height <= ImageLimits.mosaicPixels else { throw ImageImportError.tooLarge }
         let ratio = CGFloat(loaded.image.width) / CGFloat(loaded.image.height)
         let frame = MosaicGeometry.constrained(CGRect(x: marginMM, y: marginMM, width: 40, height: 40 / ratio), to: paperSizeMM)
+        var target = frame
+        if layoutMode == .free, !items.isEmpty {
+            if let space = availableFrame(frame) {
+                target = space
+            } else {
+                layoutMode = .grid
+                groupScale = 100
+            }
+        }
         items.append(MosaicItem(sourceURL: loaded.url,
                                 image: NSImage(cgImage: loaded.preview, size: NSSize(width: loaded.preview.width, height: loaded.preview.height)),
-                                cgImage: loaded.image, frameMM: frame))
-        if layoutMode == .grid { arrangeGrid() }
+                                cgImage: loaded.image, frameMM: target))
+        if layoutMode == .grid {
+            fitAddedPhotos()
+            arrangeGrid()
+        }
     }
 
     func removeSelected() {
@@ -542,6 +672,10 @@ final class MosaicModel: ObservableObject {
     private var uniformGrid: (size: CGSize, columns: Int, rows: Int)? {
         guard let base = uniformBaseSize else { return nil }
         let size = CGSize(width: base.width * groupScale / 100, height: base.height * groupScale / 100)
+        return gridForSize(size)
+    }
+
+    private func gridForSize(_ size: CGSize) -> (size: CGSize, columns: Int, rows: Int) {
         let paper = paperSizeMM
         let width = max(0, paper.width - 2 * marginMM)
         let height = max(0, paper.height - 2 * marginMM)
@@ -550,7 +684,7 @@ final class MosaicModel: ObservableObject {
         return (size, columns, rows)
     }
 
-    private var uniformCapacity: Int {
+    var uniformCapacity: Int {
         uniformGrid.map { $0.columns * $0.rows } ?? 0
     }
 

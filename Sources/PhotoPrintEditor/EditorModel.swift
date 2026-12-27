@@ -31,7 +31,7 @@ struct PrintPreset: Identifiable, Hashable {
         case "paper_a4": "A4 sheet — 210 × 297 mm"
         case "paper_a3": "A3 sheet — 297 × 420 mm"
         case "paper_a2": "A2 sheet — 420 × 594 mm"
-        default: name
+        default: name.replacingOccurrences(of: "мм", with: "mm")
         }
     }
 
@@ -50,7 +50,9 @@ struct PrintPreset: Identifiable, Hashable {
         .init(id: "paper_a5", name: "Лист A5 — 148 × 210 мм", widthMM: 148, heightMM: 210, category: "Листы ISO"),
         .init(id: "paper_a4", name: "Лист A4 — 210 × 297 мм", widthMM: 210, heightMM: 297, category: "Листы ISO"),
         .init(id: "paper_a3", name: "Лист A3 — 297 × 420 мм", widthMM: 297, heightMM: 420, category: "Листы ISO"),
-        .init(id: "paper_a2", name: "Лист A2 — 420 × 594 мм", widthMM: 420, heightMM: 594, category: "Листы ISO")
+        .init(id: "paper_a2", name: "Лист A2 — 420 × 594 мм", widthMM: 420, heightMM: 594, category: "Листы ISO"),
+        .init(id: "paper_a1", name: "A1 — 594 × 841 мм", widthMM: 594, heightMM: 841, category: "Листы ISO"),
+        .init(id: "paper_a0", name: "A0 — 841 × 1189 мм", widthMM: 841, heightMM: 1189, category: "Листы ISO")
     ]
 }
 
@@ -138,6 +140,19 @@ final class EditorModel: ObservableObject {
     @Published private(set) var sourcePixelSize: CGSize = .zero
     @Published var width: Double = 40
     @Published var height: Double = 50
+    @Published var paperPresetID = "a4" {
+        didSet {
+            zoomToOutput = false
+            if selectedPresetID == "auto" { applyAutomaticSize() }
+            else if selectedPresetID != "custom", !photoPresets.contains(where: { $0.id == selectedPresetID }) {
+                applyPreset("paper_" + paperPresetID)
+            }
+        }
+    }
+    var selectedPaper: PaperPreset { PaperPreset.all.first { $0.id == paperPresetID } ?? PaperPreset.all[2] }
+    var photoPresets: [PrintPreset] {
+        PrintPreset.all.filter { $0.widthMM <= selectedPaper.widthMM && $0.heightMM <= selectedPaper.heightMM }
+    }
     @Published var customCanvas = false
     @Published var canvasWidth: Double = 100
     @Published var canvasHeight: Double = 150
@@ -168,6 +183,8 @@ final class EditorModel: ObservableObject {
         }
         return CIContext(options: [.cacheIntermediates: true])
     }()
+    private(set) var imageID = UUID()
+    private var imported: ImportedImage?
     private var originalCIImage: CIImage?
     private var workingCIImage: CIImage?
     private var previewOriginalCIImage: CIImage?
@@ -190,7 +207,7 @@ final class EditorModel: ObservableObject {
 
     var previewPaper: CGSize {
         let size = outputPoints
-        let paper = PrintSupport.portraitPaperSize(for: size)
+        let paper = CGSize(width: selectedPaper.widthMM / 25.4 * 72, height: selectedPaper.heightMM / 25.4 * 72)
         return size.width > size.height ? CGSize(width: paper.height, height: paper.width) : paper
     }
 
@@ -256,8 +273,10 @@ final class EditorModel: ObservableObject {
         let isA4 = short > 0 && abs(long / short / (297.0 / 210.0) - 1) <= 0.01
         let landscape = sourcePixelSize.width > sourcePixelSize.height
         setUnit(.millimeters)
-        width = isA4 ? (landscape ? 297 : 210) : 40
-        height = isA4 ? (landscape ? 210 : 297) : 50
+        let shortMM = min(210, selectedPaper.widthMM)
+        let longMM = min(297, selectedPaper.heightMM)
+        width = isA4 ? (landscape ? longMM : shortMM) : 40
+        height = isA4 ? (landscape ? shortMM : longMM) : 50
     }
 
     func markSizeAsCustom() {
@@ -266,7 +285,6 @@ final class EditorModel: ObservableObject {
 
     func swapDimensions() {
         (width, height) = (height, width)
-        markSizeAsCustom()
     }
 
     func refreshLanguage() {
@@ -355,6 +373,8 @@ final class EditorModel: ObservableObject {
     func installImage(_ loaded: ImportedImage) {
         previewRevision = UUID()
         isRebuildingPreview = false
+        imported = loaded
+        imageID = UUID()
         sourceURL = loaded.url
         sourcePixelSize = CGSize(width: loaded.image.width, height: loaded.image.height)
         if selectedPresetID == "auto" { applyAutomaticSize() }
@@ -369,6 +389,14 @@ final class EditorModel: ObservableObject {
         originalImage = image
         previewImage = image
         statusMessage = localized("Загружено", "Loaded") + ": \(loaded.url.lastPathComponent)"
+    }
+
+    func imageForMosaic() throws -> ImportedImage? {
+        guard let imported, let workingCIImage else { return nil }
+        if blurMarks.isEmpty && annotations.isEmpty { return imported }
+        let processed = try Self.replayBlur(blurMarks, on: workingCIImage)
+        let photo = try Self.render(image: processed, targetSize: sourcePixelSize, resizeMode: .fit, annotations: annotations)
+        return ImportedImage(image: photo, preview: photo, url: imported.url)
     }
 
     func applyBlur(at normalizedPoint: CGPoint) {
@@ -451,7 +479,7 @@ final class EditorModel: ObservableObject {
         Task {
             do {
                 guard canSave else { return }
-                let info = try PrintSupport.printInfo(for: outputPoints)
+                let info = try PrintSupport.printInfo(for: previewPaper)
                 let printable = info.imageablePageBounds
                 let area = printable.isEmpty ? previewPaper : printable.size
                 if let pdf = try await printData(printableSize: area) {

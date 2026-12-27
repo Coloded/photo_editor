@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 1.6.1
+
+- Separate paper and photo presets, automatic mosaic layout for additional photos and local release checks.
+- Раздельный выбор листа и размера фото, переход в мозаику при добавлении снимков и локальная проверка выпуска.
+
 ## 1.6
 
 ### Русский

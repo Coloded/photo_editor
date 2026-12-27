@@ -29,18 +29,11 @@ enum PrintSupport {
         return data as Data
     }
 
-    static func portraitPaperSize(for size: CGSize) -> CGSize {
-        let short = min(size.width, size.height), long = max(size.width, size.height)
-        let a4 = CGSize(width: 210 / 25.4 * 72, height: 297 / 25.4 * 72)
-        return short <= a4.width + 0.01 && long <= a4.height + 0.01
-            ? a4 : CGSize(width: short, height: long)
-    }
-
     @MainActor
     static func printInfo(for size: CGSize) throws -> NSPrintInfo {
         let landscape = size.width > size.height
         guard let info = NSPrintInfo.shared.copy() as? NSPrintInfo else { throw ExportError.renderFailed }
-        info.paperSize = portraitPaperSize(for: size)
+        info.paperSize = CGSize(width: min(size.width, size.height), height: max(size.width, size.height))
         info.orientation = landscape ? .landscape : .portrait
         info.scalingFactor = 1
         let printable = info.imageablePageBounds

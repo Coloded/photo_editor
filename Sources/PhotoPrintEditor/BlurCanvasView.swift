@@ -188,9 +188,10 @@ final class BlurImageView: NSView {
             let width = dimensions.width * scale, height = dimensions.height * scale
             return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
         }
+        let fit = min(1, paper.width / size.width, paper.height / size.height)
         let sheet = centered(paper)
         let position = model?.sheetPosition ?? .center
-        return (sheet, position.place(centered(size).size, in: sheet))
+        return (sheet, position.place(centered(CGSize(width: size.width * fit, height: size.height * fit)).size, in: sheet))
     }
 
     private func imagePlacement(for image: NSImage) -> PhotoPlacement {

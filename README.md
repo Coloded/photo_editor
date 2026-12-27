@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.6-0A84FF">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.6.1-0A84FF">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white">
   <img alt="Architecture" src="https://img.shields.io/badge/architecture-arm64-34C759">
@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="#english">English</a> · <a href="#русский">Русский</a> ·
-  <a href="https://raw.githubusercontent.com/Coloded/photo_editor/manual-1.6/Releases/Photo_Editor-1.6-macOS-arm64.dmg">Download 1.6 / Скачать 1.6</a> ·
+  <a href="https://raw.githubusercontent.com/Coloded/photo_editor/manual-1.6.1/Releases/Photo_Editor-1.6.1-macOS-arm64.dmg">Download 1.6.1 / Скачать 1.6.1</a> ·
   <a href="https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg">Download stable DMG / Скачать stable DMG</a>
 </p>
 
@@ -30,7 +30,7 @@ Photo_Editor is a lightweight native macOS app for resizing photos to exact prin
 
 ## Download and installation
 
-1. Download [Photo_Editor 1.6 for manual installation](Releases/Photo_Editor-1.6-macOS-arm64.dmg).
+1. Download [Photo_Editor 1.6.1 for manual installation](Releases/Photo_Editor-1.6.1-macOS-arm64.dmg).
 2. Open the DMG image.
 3. Drag `Photo_Editor.app` onto the **Applications** shortcut.
 4. On the first launch, right-click the app and choose **Open** if macOS displays an unidentified-developer warning.
@@ -112,7 +112,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.6-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
+The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.6.1-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
 
 Optional commands:
 
@@ -132,16 +132,11 @@ Optional commands:
 
 The script never installs developer components silently. When a required Apple component cannot be installed automatically, it names the missing component and explains what the user needs to install.
 
-GitHub Actions runs the same script on every update to `main` and uploads the verified DMG as a workflow artifact. For version tags, the workflow also creates a GitHub Release and attaches the DMG.
+### Publish a release
 
-Before publishing a stable version, update the bilingual `updates/release-notes.md`, build the app, and create signed stable assets using the EdDSA private key stored in the local macOS Keychain:
+Set the version and build number in `scripts/build-app.sh` and update `updates/release-notes.md`. Run `zsh scripts/release.sh manual` on the Mac. It builds and verifies the app and DMG, runs the test suite, then writes the versioned DMG and `updates/release.sha256`. For a Sparkle release use `zsh scripts/release.sh stable` with the original signing key in Keychain. This additionally signs and verifies the feed and archive locally.
 
-```bash
-./scripts/build-app.sh --no-install
-./scripts/prepare-update.sh
-```
-
-The private update key never enters the repository or GitHub Actions. The tagged workflow publishes the already signed `Photo_Editor-stable.dmg` and `appcast.xml`.
+Review and commit the source, notes, checksums and generated release files together. Push the commit to main and the tag printed by the script. Only tags trigger publication. The Linux job compares checksums and uploads the existing files. A `manual-*` prerelease preserves the current automatic update channel. A `v*` release publishes the signed stable DMG and appcast.
 
 ## Privacy
 
@@ -155,7 +150,7 @@ Photo_Editor — лёгкое нативное приложение для macOS
 
 ## Скачивание и установка
 
-1. Скачайте [Photo_Editor 1.6 для ручной установки](Releases/Photo_Editor-1.6-macOS-arm64.dmg).
+1. Скачайте [Photo_Editor 1.6.1 для ручной установки](Releases/Photo_Editor-1.6.1-macOS-arm64.dmg).
 2. Откройте образ DMG.
 3. Перетащите `Photo_Editor.app` на ярлык **Applications** («Программы»).
 4. При первом запуске нажмите на приложение правой кнопкой мыши и выберите **Открыть**, если macOS покажет предупреждение о неизвестном разработчике.
@@ -237,7 +232,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.6-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
+Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.6.1-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
 
 Дополнительные команды:
 
@@ -257,16 +252,11 @@ cd photo_editor
 
 Скрипт никогда не устанавливает компоненты разработчика скрытно. Если автоматическая установка невозможна, он пишет, чего именно не хватает и что пользователь должен установить.
 
-GitHub Actions запускает этот же скрипт при каждом обновлении ветки `main` и сохраняет проверенный DMG как артефакт сборки. Для тегов версий workflow также создаёт GitHub Release и прикрепляет к нему DMG.
+### Публикация
 
-Перед публикацией стабильной версии нужно обновить двуязычный файл `updates/release-notes.md`, собрать приложение и подготовить подписанные stable-файлы ключом EdDSA из локальной связки ключей macOS:
+Задайте версию и номер сборки в `scripts/build-app.sh`, обновите `updates/release-notes.md`. На Mac выполните `zsh scripts/release.sh manual`. Скрипт собирает и проверяет приложение и DMG, запускает тесты, затем сохраняет образ и контрольные суммы в `updates/release.sha256`. Для выпуска через Sparkle используйте `zsh scripts/release.sh stable` с исходным ключом в Связке ключей. Скрипт также подпишет и проверит архив и ленту локально.
 
-```bash
-./scripts/build-app.sh --no-install
-./scripts/prepare-update.sh
-```
-
-Приватный ключ обновлений не попадает ни в репозиторий, ни в GitHub Actions. Workflow для тега публикует уже подписанные `Photo_Editor-stable.dmg` и `appcast.xml`.
+Проверьте и зафиксируйте исходники, описание, контрольные суммы и файлы выпуска одним коммитом. Отправьте коммит в main и тег, указанный скриптом. Публикация запускается только по тегу. Задача Linux сверяет контрольные суммы и загружает готовые файлы. Тег `manual-*` создаёт предварительный выпуск для ручной установки с сохранением текущего канала обновлений. Тег `v*` публикует подписанные стабильный DMG и ленту.
 
 ## Конфиденциальность
 
@@ -288,14 +278,14 @@ photo_editor/
 ```
 
 
-## 1.6 — Manual installation / Ручная установка
+## 1.6.1 — Manual installation / Ручная установка
 
 This source tree is based on stable 1.5 and does not include experimental Vision people removal.
-Build locally with `./scripts/build-app.sh --no-install`. This creates version 1.6 (build 10) without replacing the installed application. Automatic updates remain on signed version 1.5.1.
+Build locally with `./scripts/build-app.sh --no-install`. This creates version 1.6.1 (build 11) without replacing the installed application. Automatic updates remain on signed version 1.5.1.
 
-Эта версия основана на stable 1.5 и не включает пробник удаления людей через Vision. Команда `./scripts/build-app.sh --no-install` создаёт приложение и DMG 1.6 (build 10), не заменяя установленную программу. В канале автоматических обновлений остаётся подписанная версия 1.5.1.
+Эта версия основана на stable 1.5 и не включает пробник удаления людей через Vision. Команда `./scripts/build-app.sh --no-install` создаёт приложение и DMG 1.6.1 (build 11), не заменяя установленную программу. В канале автоматических обновлений остаётся подписанная версия 1.5.1.
 
-[What’s new in 1.6 / Что нового в 1.6](updates/release-notes.md)
+[What’s new in 1.6.1 / Что нового в 1.6.1](updates/release-notes.md)
 
 Changes / Изменения:
 - Editor and mosaic state survives switching modes / состояние обоих режимов сохраняется при переключении.
@@ -310,5 +300,3 @@ Changes / Изменения:
 - Imports accept local regular files up to 256 MiB and 100 MP; a mosaic is limited to 200 images and 250 MP total / лимиты импорта: локальные обычные файлы до 256 МиБ и 100 Мп, мозаика до 200 фото и 250 Мп суммарно.
 
 Regression tests / Проверки: `zsh scripts/test.sh` (macOS 14+ for Swift Testing; the release application targets macOS 13+). No Xcode installation is required when the selected Command Line Tools include Swift Testing. Tests use generated images and temporary files, without modifying user photographs.
-
-The release workflow verifies Ed25519 signatures with the public application key and checks feed version/build and release tag. Preparing a new signed update still requires the owner's private key; the build does not publish or sign update feeds automatically.

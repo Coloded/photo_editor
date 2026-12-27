@@ -76,6 +76,7 @@ struct StableRegressionTests {
         let before = model.items[0].frameMM
         try model.appendImage(sample("second.png"))
         #expect((model.items[0].frameMM) == (before))
+        #expect(model.items[0].frameMM.intersection(model.items[1].frameMM).isEmpty)
         model.selectedItemID = model.items[1].id
         model.removeSelected()
         #expect((model.items[0].frameMM) == (before))
@@ -104,6 +105,90 @@ struct StableRegressionTests {
         }
         model.paperPresetID = "a6"
         #expect(model.gridNotice != nil)
+    }
+
+    @Test
+    func testSinglePhotoBecomesMosaicOnRepeatedDrops() async throws {
+        let editor = EditorModel()
+        editor.paperPresetID = "a4"
+        editor.installImage(sample("first.png"))
+        editor.applyPreset("paper_a4")
+        editor.photoEdits.turns = 1
+        let mosaic = MosaicModel()
+        try mosaic.includeEditorPhoto(editor)
+        #expect(mosaic.items.count == 1 && mosaic.items[0].edits.turns == 1)
+        #expect(mosaic.items[0].frameMM.size == CGSize(width: 210, height: 297))
+        mosaic.loadImages(from: [provider("second.png", delay: 0.01)])
+        try await waitUntil { mosaic.pendingImports == 0 }
+        #expect(mosaic.items.count == 2 && mosaic.photoPresetID == "a5")
+        try mosaic.includeEditorPhoto(editor)
+        mosaic.loadImages(from: [provider("third.png", delay: 0.01), provider("fourth.png", delay: 0.01)])
+        try await waitUntil { mosaic.pendingImports == 0 }
+        #expect(mosaic.items.count == 4 && mosaic.photoPresetID == "a6")
+        #expect(mosaic.items.first?.sourceURL.lastPathComponent == "first.png")
+        #expect(mosaic.canPrint)
+        for (index, item) in mosaic.items.enumerated() {
+            #expect(item.frameMM.size == CGSize(width: 105, height: 148))
+            #expect(mosaic.items.prefix(index).allSatisfy { $0.frameMM.intersection(item.frameMM).isEmpty })
+        }
+        try mosaic.appendImage(sample("fifth.png"))
+        #expect(mosaic.canPrint && mosaic.items.allSatisfy { !$0.frameMM.isEmpty })
+    }
+
+    @Test
+    func testSinglePhotoSheetIsIndependentOfPhotoSize() async throws {
+        let editor = EditorModel()
+        editor.installImage(sample())
+        editor.applyPreset("paper_a6")
+        editor.paperPresetID = "a5"
+        #expect(editor.width == 105 && editor.height == 148)
+        #expect(!editor.photoPresets.contains { $0.id == "paper_a4" })
+        let rendered = try await editor.printData()
+        let data = try #require(rendered)
+        let provider = try #require(CGDataProvider(data: data as CFData))
+        let pdf = try #require(CGPDFDocument(provider))
+        let page = try #require(pdf.page(at: 1)).getBoxRect(.mediaBox)
+        #expect(abs(page.width - 148 / 25.4 * 72) < 0.01)
+        #expect(abs(page.height - 210 / 25.4 * 72) < 0.01)
+    }
+
+    @Test
+    func testMosaicPhotoPresetsOnA4() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = MosaicModel()
+        model.uniformSize = true
+        let photo = sample()
+        for _ in 0..<4 { try model.appendImage(photo) }
+        model.setGroupScale(50)
+        model.applyPhotoPreset("a6")
+        #expect(model.paperPresetID == "a4" && model.groupScale == 100)
+        #expect(model.uniformCapacity == 4 && model.canSave)
+        #expect(model.items.map(\.frameMM) == (0..<4).map {
+            CGRect(x: ($0 % 2) * 105, y: ($0 / 2) * 148, width: 105, height: 148)
+        })
+        try await model.export(to: directory.appendingPathComponent("four.pdf"))
+        model.applyPhotoPreset("a5")
+        #expect(model.uniformCapacity == 2 && !model.canSave)
+        model.items.removeLast(2)
+        model.arrangeGrid()
+        #expect(model.canSave && model.photosLandscape)
+        #expect(model.items[1].frameMM == CGRect(x: 0, y: 148, width: 210, height: 148))
+        try await model.export(to: directory.appendingPathComponent("two.pdf"))
+        model.isLandscape = true
+        #expect(model.uniformCapacity == 2 && !model.photosLandscape)
+        #expect(model.items[1].frameMM == CGRect(x: 148, y: 0, width: 148, height: 210))
+        model.applyPhotoPreset("a4")
+        #expect(model.uniformCapacity == 1 && model.items[0].frameMM.size == model.paperSizeMM)
+        model.paperPresetID = "a6"
+        #expect(model.photoPresetID == "a6")
+        #expect(!model.photoPresets.contains { $0.id == "a5" || $0.id == "photo_10x15" })
+        model.applyPhotoPreset("custom")
+        model.photoSideAMM = 60
+        model.photoSideBMM = 90
+        #expect(model.items[0].frameMM.size == CGSize(width: 90, height: 60))
+        model.resetSettings()
+        #expect(model.photoPresetID == "doc_40x50" && model.marginMM == 10 && model.gapMM == 4)
     }
 
     @Test

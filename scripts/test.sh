@@ -18,6 +18,10 @@ for directory in \
         break
     fi
 done
+plugins="$DEVELOPER_DIR_PATH/usr/lib/swift/host/plugins/testing"
+if [[ -d "$plugins" ]]; then
+    FRAMEWORK_ARGUMENTS+=(-Xswiftc -plugin-path -Xswiftc "$plugins")
+fi
 # The test framework requires macOS 14; the release app still targets macOS 13.
 swift test --disable-sandbox --disable-xctest --enable-swift-testing \
     --sdk "$SDKROOT" --triple "$(uname -m)-apple-macosx14.0" "${FRAMEWORK_ARGUMENTS[@]}"

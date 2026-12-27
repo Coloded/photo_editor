@@ -109,12 +109,24 @@ struct MosaicView: View {
                                         "Restore mosaic defaults and keep the photos."))
                 }
 
-                Picker(settings.text("Формат", "Format"), selection: $model.paperPresetID) {
+                Picker(settings.text("Формат листа", "Paper size"), selection: $model.paperPresetID) {
                     ForEach(PaperPreset.all) { paper in
-                        Text(paper.displayName(settings.language)).tag(paper.id)
+                        Text(paper.id.uppercased()).tag(paper.id)
                     }
                 }
                 .onChange(of: model.paperPresetID) { _ in model.paperSettingsChanged() }
+
+                Picker(settings.text("Формат фото", "Photo size"), selection: Binding(
+                    get: { model.uniformSize ? model.photoPresetID : "auto" },
+                    set: { model.choosePhotoFormat($0) }
+                )) {
+                    Text(settings.text("Автоматически", "Automatic")).tag("auto")
+                    ForEach(model.photoPresets) { preset in
+                        Text(preset.category == "ISO" ? preset.id.uppercased() : preset.displayName(settings.language)).tag(preset.id)
+                    }
+                    Divider()
+                    Text(settings.text("Произвольный", "Custom")).tag("custom")
+                }
 
                 Picker(settings.text("Ориентация", "Orientation"), selection: $model.isLandscape) {
                     Text(settings.text("Книжная", "Portrait")).tag(false)
@@ -132,14 +144,16 @@ struct MosaicView: View {
                     if mode == .grid { model.arrangeGrid() }
                 }
 
-                Toggle(settings.text("Одинаковый размер фото", "Same size for all photos"), isOn: $model.uniformSize)
-
                 if model.uniformSize {
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            photoSideField(settings.text("Сторона 1, мм", "Side 1, mm"), value: $model.photoSideAMM)
-                            photoSideField(settings.text("Сторона 2, мм", "Side 2, mm"), value: $model.photoSideBMM)
+                        if model.photoPresetID == "custom" {
+                            HStack {
+                                photoSideField(settings.text("Сторона 1, мм", "Side 1, mm"), value: $model.photoSideAMM)
+                                photoSideField(settings.text("Сторона 2, мм", "Side 2, mm"), value: $model.photoSideBMM)
+                            }
                         }
+                        Text(settings.text("Мест на листе — \(model.uniformCapacity)", "Photos per sheet — \(model.uniformCapacity)"))
+                            .font(.caption).foregroundStyle(.secondary)
                         Picker(settings.text("Ориентация фото", "Photo orientation"), selection: $model.photosLandscape) {
                             Text(settings.text("Вертикально", "Portrait")).tag(false)
                             Text(settings.text("Горизонтально", "Landscape")).tag(true)

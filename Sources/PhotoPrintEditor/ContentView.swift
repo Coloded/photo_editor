@@ -37,7 +37,7 @@ struct ContentView: View {
 
             switch section {
             case .editor:
-                SinglePhotoEditorView(model: editorModel)
+                SinglePhotoEditorView(model: editorModel, mosaic: mosaicModel, section: $section)
             case .mosaic:
                 MosaicView(model: mosaicModel)
             }
@@ -48,7 +48,10 @@ struct ContentView: View {
 private struct SinglePhotoEditorView: View {
     @EnvironmentObject private var settings: AppSettings
     @ObservedObject var model: EditorModel
+    let mosaic: MosaicModel
+    @Binding var section: WorkspaceSection
     @State private var isImporterPresented = false
+    @State private var addingPhotos = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -61,26 +64,46 @@ private struct SinglePhotoEditorView: View {
         .fileImporter(
             isPresented: $isImporterPresented,
             allowedContentTypes: [.image],
-            allowsMultipleSelection: false
+            allowsMultipleSelection: true
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                model.loadImage(from: url)
-            }
+            guard case .success(let urls) = result, let first = urls.first else { return }
+            if urls.count == 1 && !addingPhotos { model.loadImage(from: first) }
+            else { addToMosaic { mosaic.loadImages(from: urls) } }
         }
         .onDrop(of: DropImageLoader.acceptedTypes, isTargeted: $model.isDropTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            loadImage(from: provider, isPaste: false)
-            return true
+            receive(providers, paste: false)
         }
         .onPasteCommand(of: DropImageLoader.acceptedTypes) { providers in
-            guard let provider = providers.first else { return }
-            loadImage(from: provider, isPaste: true)
+            _ = receive(providers, paste: true)
         }
         .onChange(of: settings.language) { _ in model.refreshLanguage() }
     }
 
-    private func loadImage(from provider: NSItemProvider, isPaste: Bool) {
-        model.loadImage(from: provider, isPaste: isPaste)
+    private func receive(_ providers: [NSItemProvider], paste: Bool) -> Bool {
+        guard let first = providers.first else { return false }
+        if providers.count == 1 && model.previewImage == nil && !model.isImporting {
+            model.loadImage(from: first, isPaste: paste)
+        } else {
+            addToMosaic { mosaic.loadImages(from: providers) }
+        }
+        return true
+    }
+
+    private func addToMosaic(_ load: @escaping @MainActor () -> Void) {
+        Task { @MainActor in
+            if model.isImporting {
+                for await loading in model.$isImporting.values {
+                    if !loading { break }
+                }
+            }
+            do {
+                try mosaic.includeEditorPhoto(model)
+                section = .mosaic
+                load()
+            } catch {
+                model.statusMessage = error.localizedDescription
+            }
+        }
     }
 
     private var editorArea: some View {
@@ -111,9 +134,10 @@ private struct SinglePhotoEditorView: View {
                     PhotoCropControls(image: image, edits: model.photoEdits) { model.photoEdits = $0 }
                 }
                 Button {
+                    addingPhotos = false
                     isImporterPresented = true
                 } label: {
-                    Label(settings.text("Обзор…", "Browse…"), systemImage: "folder")
+                    Label(model.previewImage == nil ? settings.text("Обзор…", "Browse…") : settings.text("Заменить…", "Replace…"), systemImage: "folder")
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
@@ -211,28 +235,41 @@ private struct SinglePhotoEditorView: View {
     private var settingsPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                panelHeader(settings.text("Размер фотографии", "Photo size"), systemImage: "ruler")
-
-                Picker(settings.text("Стандартный размер", "Standard size"), selection: Binding(
-                    get: { model.selectedPresetID },
-                    set: { model.applyPreset($0) }
-                )) {
-                    ForEach(PrintPreset.all) { preset in
-                        Text(preset.displayName(settings.language)).tag(preset.id)
+                panelHeader(settings.text("Лист", "Paper"), systemImage: "doc")
+                Picker(settings.text("Формат листа", "Paper size"), selection: $model.paperPresetID) {
+                    ForEach(PaperPreset.all) { paper in
+                        Text(paper.id.uppercased()).tag(paper.id)
                     }
                 }
-
-                Picker(settings.text("Единицы", "Units"), selection: Binding(
-                    get: { model.unit },
-                    set: { model.setUnit($0) }
+                Picker(settings.text("Формат фото", "Photo size"), selection: Binding(
+                    get: { model.selectedPresetID }, set: { model.applyPreset($0) }
                 )) {
-                    ForEach(PrintUnit.allCases) { Text($0.displayName(settings.language)).tag($0) }
+                    ForEach(model.photoPresets) { preset in
+                        Text(preset.id.hasPrefix("paper_") ? String(preset.id.dropFirst(6)).uppercased() : preset.displayName(settings.language)).tag(preset.id)
+                    }
                 }
-                .pickerStyle(.segmented)
-
-                HStack(spacing: 12) {
-                    numberField(settings.text("Ширина", "Width"), value: $model.width)
-                    numberField(settings.text("Высота", "Height"), value: $model.height)
+                if model.selectedPresetID == "custom" {
+                    Picker(settings.text("Единицы", "Units"), selection: Binding(
+                        get: { model.unit }, set: { model.setUnit($0) }
+                    )) {
+                        ForEach(PrintUnit.allCases) { Text($0.displayName(settings.language)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    HStack(spacing: 12) {
+                        numberField(settings.text("Ширина", "Width"), value: $model.width)
+                        numberField(settings.text("Высота", "Height"), value: $model.height)
+                    }
+                }
+                if model.previewImage != nil {
+                    Button {
+                        addingPhotos = true
+                        isImporterPresented = true
+                    } label: {
+                        Label(settings.text("Добавить фото в мозаику…", "Add photos to mosaic…"), systemImage: "plus")
+                    }
+                    Text(settings.text("Можно перетащить ещё фото на лист. Если места мало, снимки уменьшатся.",
+                                       "Drop more photos onto the sheet. Photos shrink if needed to fit."))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 positionPicker
@@ -275,7 +312,10 @@ private struct SinglePhotoEditorView: View {
 
                 Divider()
                 panelHeader(settings.text("Полотно", "Canvas"), systemImage: "rectangle")
-                Toggle(settings.text("Отдельный размер полотна", "Separate canvas size"), isOn: $model.customCanvas)
+                Picker(settings.text("Размер полотна", "Canvas size"), selection: $model.customCanvas) {
+                    Text(settings.text("По размеру фото", "Match photo")).tag(false)
+                    Text(settings.text("Произвольный", "Custom")).tag(true)
+                }
                 if model.customCanvas {
                     HStack(spacing: 12) {
                         numberField(settings.text("Ширина", "Width"), value: $model.canvasWidth, changesPreset: false)

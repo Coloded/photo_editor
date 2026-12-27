@@ -1,13 +1,8 @@
-name: Build Apple Silicon DMG
+name: Publish locally built Photo_Editor
 
 on:
   push:
-    branches:
-      - main
-    tags:
-      - "v*"
-      - "manual-1.6"
-  workflow_dispatch:
+    tags: ["manual-*", "v*"]
 
 permissions:
   contents: write
@@ -17,69 +12,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-dmg:
-    name: Build ARM64 application and DMG
-    runs-on: macos-latest
-
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Check out source code
+      - name: Fetch release files
         uses: actions/checkout@v6
-
-      - name: Build and verify DMG
-        run: ./scripts/build-app.sh --no-install
-
-      - name: Determine release paths
-        run: |
-          app_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Photo_Editor.app/Contents/Info.plist)
-          echo "APP_VERSION=${app_version}" >> "$GITHUB_ENV"
-          echo "DMG_PATH=Releases/Photo_Editor-${app_version}-macOS-arm64.dmg" >> "$GITHUB_ENV"
-
-      - name: Show DMG checksum
-        run: shasum -a 256 "$DMG_PATH"
-
-      - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
         with:
-          name: Photo_Editor-macOS-arm64-DMG
-          path: ${{ env.DMG_PATH }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Run regression tests
-        run: zsh scripts/test.sh
-
-      - name: Verify signed stable update files
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          export SDKROOT="$(cat .build/selected-sdk.txt)"
-          export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
-          swiftc -sdk "$SDKROOT" scripts/verify-update.swift -o .build/verify-update
-          .build/verify-update updates/appcast.xml Releases/Photo_Editor-stable.dmg dist/Photo_Editor.app/Contents/Info.plist "$GITHUB_REF_NAME"
-          hdiutil verify Releases/Photo_Editor-stable.dmg
-
-      - name: Publish tagged GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+          persist-credentials: false
+          sparse-checkout: |
+            Releases
+            updates
+            scripts
+      - name: Publish the verified local files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            Releases/Photo_Editor-stable.dmg \
-            updates/appcast.xml \
-            --verify-tag \
-            --notes-file updates/release-notes.md \
-            --title "Photo_Editor ${GITHUB_REF_NAME#v}"
-
-      - name: Publish manual 1.6 download without switching the Sparkle feed
-        if: github.ref == 'refs/tags/manual-1.6'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          test "$APP_VERSION" = "1.6"
-          # The build replaces the versioned DMG. Publish the exact locally verified copy.
-          git restore --source=HEAD -- "$DMG_PATH"
-          hdiutil verify "$DMG_PATH"
-          grep -F "$(shasum -a 256 "$DMG_PATH" | cut -d ' ' -f1)" updates/release-notes.md
-          gh release create "$GITHUB_REF_NAME" "$DMG_PATH" \
-            --verify-tag --prerelease --latest=false \
-            --notes-file updates/release-notes.md \
-            --title "Photo_Editor 1.6 — ручная установка / manual install"
+          set -euo pipefail
+          version=$(sed -n 's/^APP_VERSION="\([^"]*\)"$/\1/p' scripts/build-app.sh)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          dmg="Releases/Photo_Editor-$version-macOS-arm64.dmg"
+          notes=updates/release-notes.md
+          files=("$dmg" "$notes")
+          if [[ "$GITHUB_REF_NAME" == "manual-$version" ]]; then
+            args=("$dmg" --prerelease --latest=false)
+          elif [[ "$GITHUB_REF_NAME" == "v$version" ]]; then
+            files+=(Releases/Photo_Editor-stable.dmg updates/appcast.xml)
+            cmp "$dmg" Releases/Photo_Editor-stable.dmg
+            grep -Fq "<sparkle:shortVersionString>$version</sparkle:shortVersionString>" updates/appcast.xml
+            args=(Releases/Photo_Editor-stable.dmg updates/appcast.xml)
+          else
+            echo "Tag does not match local build $version" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" | LC_ALL=C sort > "$RUNNER_TEMP/actual.sha256"
+          LC_ALL=C sort updates/release.sha256 | diff -u - "$RUNNER_TEMP/actual.sha256"
+          gh release create "$GITHUB_REF_NAME" "${args[@]}" --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --notes-file "$notes" --title "Photo_Editor $version"
