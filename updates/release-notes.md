@@ -1,15 +1,15 @@
-### Photo_Editor 1.6.1 · Apple Silicon · macOS 13+
+### Photo_Editor 1.6.2 · Apple Silicon · macOS 13+
 
-**Ручная установка.** Откройте DMG и перетащите Photo_Editor в «Программы». Автоматические обновления остаются на версии 1.5.1.
+**Переход с версии 1.6.1 и более ранних**
+Ключ подписи обновлений Sparkle изменился. Один раз скачайте Photo_Editor-stable.dmg, сохраните работу, закройте редактор и замените приложение в «Программах». Начиная с 1.6.2 редактор проверяет обновления новым ключом.
 
-- В обоих режимах формат листа выбирается отдельно от формата фотографии. Ручной ввод доступен в пункте «Произвольный».
-- При добавлении второго снимка редактор переходит в мозаику. На A4 помещаются две фотографии A5 или четыре A6.
-- Добавлены обрезка, поворот, масштабирование мозаики, девять положений на листе и печать через ⌘P.
-- Окно редактора можно вернуть через Dock или ⌘N.
+- Форматы листа и фото выбираются отдельно. Для ручного ввода выберите «Произвольный».
+- Перетащите второй снимок в редактор, чтобы собрать мозаику. На лист A4 помещаются две фотографии A5 или четыре A6.
+- Доступны обрезка, поворот, девять положений на листе и печать через ⌘P.
 
-**Manual installation.** Open the DMG and drag Photo_Editor into Applications. Automatic updates remain on version 1.5.1.
+**Upgrading from 1.6.1 or earlier**
+The Sparkle signing key has changed. Download Photo_Editor-stable.dmg once, save your work, quit the editor and replace the app in Applications. Starting with 1.6.2, the editor verifies updates with the new key.
 
-- Choose paper and photo sizes separately in both modes. Select Custom for manual dimensions.
-- Drop another photo to start a mosaic. Fit two A5 or four A6 photos on A4.
-- Crop, rotate, scale mosaics, choose one of nine print positions and print with ⌘P.
-- Restore the editor window from the Dock or with ⌘N.
+- Choose paper and photo sizes separately. Select Custom for manual dimensions.
+- Drop a second image to start a mosaic. Fit two A5 or four A6 photos on A4.
+- Crop, rotate, choose one of nine print positions and print with ⌘P.

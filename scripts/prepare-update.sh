@@ -8,7 +8,7 @@ APP_PATH="$PROJECT_DIR/dist/Photo_Editor.app"
 RELEASES_DIR="$PROJECT_DIR/Releases"
 UPDATES_DIR="$PROJECT_DIR/updates"
 SPARKLE_TOOLS="$PROJECT_DIR/.build/artifacts/sparkle/Sparkle/bin"
-KEY_ACCOUNT="photo_editor"
+KEY_ACCOUNT="photo_editor_v2"
 DOWNLOAD_PREFIX="https://github.com/Coloded/photo_editor/releases/latest/download/"
 
 die() {
@@ -39,11 +39,13 @@ APPCAST_PATH="$UPDATES_DIR/appcast.xml"
     "Не найден DMG версии $APP_VERSION." \
     "Сначала выполните ./scripts/build-app.sh --no-install"
 
-if ! "$SPARKLE_TOOLS/generate_keys" --account "$KEY_ACCOUNT" -p >/dev/null 2>&1; then
-    die \
-        "В Keychain не найден приватный ключ обновлений Photo_Editor." \
-        "Создайте его командой: $SPARKLE_TOOLS/generate_keys --account $KEY_ACCOUNT"
+EXPECTED_KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP_PATH/Contents/Info.plist")"
+if ! PUBLIC_KEY="$("$SPARKLE_TOOLS/generate_keys" --account "$KEY_ACCOUNT" -p)"; then
+    die "Ключ Sparkle $KEY_ACCOUNT недоступен." \
+        "Проверьте доступ к связке ключей и наличие исходного ключа подписи."
 fi
+[[ -n "$PUBLIC_KEY" && "$PUBLIC_KEY" == "$EXPECTED_KEY" ]] || die \
+    "Ключ Sparkle $KEY_ACCOUNT не совпадает с публичным ключом приложения."
 
 mkdir "$PROJECT_DIR/.build/prepare-update.lock" 2>/dev/null || die "Другая подготовка обновления уже выполняется."
 trap 'rmdir "$PROJECT_DIR/.build/prepare-update.lock" 2>/dev/null || true' EXIT

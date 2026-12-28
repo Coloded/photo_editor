@@ -4,37 +4,33 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Photo_Editor</title>
         <item>
-            <title>1.5.1</title>
-            <pubDate>Sat, 05 Sep 2026 10:23:05 +0300</pubDate>
+            <title>1.6.2</title>
+            <pubDate>Mon, 28 Dec 2026 12:10:26 +0300</pubDate>
             <link>https://github.com/Coloded/photo_editor</link>
-            <sparkle:version>9</sparkle:version>
-            <sparkle:shortVersionString>1.5.1</sparkle:shortVersionString>
+            <sparkle:version>12</sparkle:version>
+            <sparkle:shortVersionString>1.6.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Photo_Editor 1.5.1
+            <description sparkle:format="markdown"><![CDATA[### Photo_Editor 1.6.2 · Apple Silicon · macOS 13+
 
-## English
+**Переход с версии 1.6.1 и более ранних**
+Ключ подписи обновлений Sparkle изменился. Один раз скачайте Photo_Editor-stable.dmg, сохраните работу, закройте редактор и замените приложение в «Программах». Начиная с 1.6.2 редактор проверяет обновления новым ключом.
 
-- Switching between Single photo and Mosaic preserves your work.
-- Corrected print-size validation, crop preview, free layouts, grid spacing and image stacking.
-- Image imports run in order; clearing the sheet cancels pending results.
-- Files export in the background and replace existing files only after encoding succeeds.
-- PDF sheets use original images directly, including large A0 pages.
-- Improved memory bounds, blur export and update verification.
+- Форматы листа и фото выбираются отдельно. Для ручного ввода выберите «Произвольный».
+- Перетащите второй снимок в редактор, чтобы собрать мозаику. На лист A4 помещаются две фотографии A5 или четыре A6.
+- Доступны обрезка, поворот, девять положений на листе и печать через ⌘P.
 
-## Русский
+**Upgrading from 1.6.1 or earlier**
+The Sparkle signing key has changed. Download Photo_Editor-stable.dmg once, save your work, quit the editor and replace the app in Applications. Starting with 1.6.2, the editor verifies updates with the new key.
 
-- Работа сохраняется при переключении между одним фото и мозаикой.
-- Исправлены проверка размеров, предпросмотр обрезки, свободная раскладка, интервалы и наложение фото.
-- Импорт выполняется по порядку; очистка листа отменяет ожидающие результаты.
-- Экспорт выполняется в фоне и заменяет существующий файл только после успешной записи.
-- PDF собирается из оригинальных изображений, включая большие листы A0.
-- Улучшены ограничения памяти, экспорт размытия и проверка обновлений.
+- Choose paper and photo sizes separately. Select Custom for manual dimensions.
+- Drop a second image to start a mosaic. Fit two A5 or four A6 photos on A4.
+- Crop, rotate, choose one of nine print positions and print with ⌘P.
 ]]></description>
-            <enclosure url="https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg" length="2942573" type="application/octet-stream" sparkle:edSignature="pxGS0HUXHCuVVfR6tRXpONksRQ79ADmDPsB/yTP0i/Yq75Ip5M377NmQj4jc0H2kUiCxFRlBk1w7apEz+ON7Bg=="></enclosure>
+            <enclosure url="https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg" length="3291063" type="application/octet-stream" sparkle:edSignature="mQas9y8Dfb/I/DUqeXkcOjQ2BDs8SBVJuXX3ps/uroJUDnRdwtRjoje3adu44q8AidA//FZyk1LCQnb19JqwBA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: PslljHS/TOWXRnKFPrcs7/VopoRTiX5zZw2yU/fC4OgP7yVG8lk8ULWjM8KwXJLmaa/GY2wQVfU1SCKFTF/RAw==
-length: 2657
+edSignature: f+iluKFXuayudu6bM5pa21OyBLovHHGLFZ+iL8yYRbCj1sQs5RMe7GDoLzb+4QYpupKu+/za+SL/yBH/9ZbRBw==
+length: 2748
 -->

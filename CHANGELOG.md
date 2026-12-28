@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 1.6.2
+
+- Новый ключ подписи Sparkle для архива обновления и ленты. При переходе с предыдущих версий требуется однократная ручная установка.
+- Sparkle now uses a new signing key for the update archive and feed. Users of earlier versions need to install 1.6.2 manually once.
+
 ## 1.6.1
 
 - Separate paper and photo presets, automatic mosaic layout for additional photos and local release checks.

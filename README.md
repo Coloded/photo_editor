@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.6.1-0A84FF">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.6.2-0A84FF">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white">
   <img alt="Architecture" src="https://img.shields.io/badge/architecture-arm64-34C759">
@@ -18,7 +18,6 @@
 
 <p align="center">
   <a href="#english">English</a> · <a href="#русский">Русский</a> ·
-  <a href="https://raw.githubusercontent.com/Coloded/photo_editor/manual-1.6.1/Releases/Photo_Editor-1.6.1-macOS-arm64.dmg">Download 1.6.1 / Скачать 1.6.1</a> ·
   <a href="https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg">Download stable DMG / Скачать stable DMG</a>
 </p>
 
@@ -30,7 +29,9 @@ Photo_Editor is a lightweight native macOS app for resizing photos to exact prin
 
 ## Download and installation
 
-1. Download [Photo_Editor 1.6.1 for manual installation](Releases/Photo_Editor-1.6.1-macOS-arm64.dmg).
+**Upgrading from 1.6.1 or earlier?** Install 1.6.2 manually once to trust the new Sparkle signing key. Save your work and quit Photo_Editor before replacing it.
+
+1. Download [Photo_Editor](https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg).
 2. Open the DMG image.
 3. Drag `Photo_Editor.app` onto the **Applications** shortcut.
 4. On the first launch, right-click the app and choose **Open** if macOS displays an unidentified-developer warning.
@@ -112,7 +113,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.6.1-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
+The release app is created at `dist/Photo_Editor.app`. Every successful build also creates and verifies `Releases/Photo_Editor-1.6.2-macOS-arm64.dmg` with an Applications shortcut. A normal interactive build asks for confirmation and then installs the app into `/Applications`.
 
 Optional commands:
 
@@ -134,7 +135,7 @@ The script never installs developer components silently. When a required Apple c
 
 ### Publish a release
 
-Set the version and build number in `scripts/build-app.sh` and update `updates/release-notes.md`. Run `zsh scripts/release.sh manual` on the Mac. It builds and verifies the app and DMG, runs the test suite, then writes the versioned DMG and `updates/release.sha256`. For a Sparkle release use `zsh scripts/release.sh stable` with the original signing key in Keychain. This additionally signs and verifies the feed and archive locally.
+Set the version and build number in `scripts/build-app.sh` and update `updates/release-notes.md`. Run `zsh scripts/release.sh manual` on the Mac. It builds and verifies the app and DMG, runs the test suite, then writes the versioned DMG and `updates/release.sha256`. For a Sparkle release use `zsh scripts/release.sh stable` with the photo_editor_v2 signing key in Keychain. This additionally signs and verifies the feed and archive locally.
 
 Review and commit the source, notes, checksums and generated release files together. Push the commit to main and the tag printed by the script. Only tags trigger publication. The Linux job compares checksums and uploads the existing files. A `manual-*` prerelease preserves the current automatic update channel. A `v*` release publishes the signed stable DMG and appcast.
 
@@ -150,7 +151,9 @@ Photo_Editor — лёгкое нативное приложение для macOS
 
 ## Скачивание и установка
 
-1. Скачайте [Photo_Editor 1.6.1 для ручной установки](Releases/Photo_Editor-1.6.1-macOS-arm64.dmg).
+**Для перехода с версии 1.6.1 и более ранних** один раз установите 1.6.2 вручную из-за смены ключа подписи Sparkle. Перед заменой сохраните работу и закройте редактор.
+
+1. Скачайте [Photo_Editor](https://github.com/Coloded/photo_editor/releases/latest/download/Photo_Editor-stable.dmg).
 2. Откройте образ DMG.
 3. Перетащите `Photo_Editor.app` на ярлык **Applications** («Программы»).
 4. При первом запуске нажмите на приложение правой кнопкой мыши и выберите **Открыть**, если macOS покажет предупреждение о неизвестном разработчике.
@@ -232,7 +235,7 @@ cd photo_editor
 ./scripts/build-app.sh
 ```
 
-Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.6.1-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
+Готовое приложение появится в `dist/Photo_Editor.app`. После каждой успешной сборки скрипт также создаёт и проверяет образ `Releases/Photo_Editor-1.6.2-macOS-arm64.dmg` с ярлыком папки Applications. При обычном интерактивном запуске скрипт запросит подтверждение и установит приложение в `/Applications`.
 
 Дополнительные команды:
 
@@ -254,7 +257,7 @@ cd photo_editor
 
 ### Публикация
 
-Задайте версию и номер сборки в `scripts/build-app.sh`, обновите `updates/release-notes.md`. На Mac выполните `zsh scripts/release.sh manual`. Скрипт собирает и проверяет приложение и DMG, запускает тесты, затем сохраняет образ и контрольные суммы в `updates/release.sha256`. Для выпуска через Sparkle используйте `zsh scripts/release.sh stable` с исходным ключом в Связке ключей. Скрипт также подпишет и проверит архив и ленту локально.
+Задайте версию и номер сборки в `scripts/build-app.sh`, обновите `updates/release-notes.md`. На Mac выполните `zsh scripts/release.sh manual`. Скрипт собирает и проверяет приложение и DMG, запускает тесты, затем сохраняет образ и контрольные суммы в `updates/release.sha256`. Для выпуска через Sparkle используйте `zsh scripts/release.sh stable` с ключом photo_editor_v2 в Связке ключей. Скрипт также подпишет и проверит архив и ленту локально.
 
 Проверьте и зафиксируйте исходники, описание, контрольные суммы и файлы выпуска одним коммитом. Отправьте коммит в main и тег, указанный скриптом. Публикация запускается только по тегу. Задача Linux сверяет контрольные суммы и загружает готовые файлы. Тег `manual-*` создаёт предварительный выпуск для ручной установки с сохранением текущего канала обновлений. Тег `v*` публикует подписанные стабильный DMG и ленту.
 
@@ -278,14 +281,14 @@ photo_editor/
 ```
 
 
-## 1.6.1 — Manual installation / Ручная установка
+## 1.6.2 — Stable release / Стабильный выпуск
 
 This source tree is based on stable 1.5 and does not include experimental Vision people removal.
-Build locally with `./scripts/build-app.sh --no-install`. This creates version 1.6.1 (build 11) without replacing the installed application. Automatic updates remain on signed version 1.5.1.
+Build locally with `./scripts/build-app.sh --no-install`. This creates version 1.6.2 (build 12) without replacing the installed application. Version 1.6.2 trusts the new Sparkle key.
 
-Эта версия основана на stable 1.5 и не включает пробник удаления людей через Vision. Команда `./scripts/build-app.sh --no-install` создаёт приложение и DMG 1.6.1 (build 11), не заменяя установленную программу. В канале автоматических обновлений остаётся подписанная версия 1.5.1.
+Эта версия основана на stable 1.5 и не включает пробник удаления людей через Vision. Команда `./scripts/build-app.sh --no-install` создаёт приложение и DMG 1.6.2 (build 12), не заменяя установленную программу. Версия 1.6.2 проверяет обновления новым ключом Sparkle.
 
-[What’s new in 1.6.1 / Что нового в 1.6.1](updates/release-notes.md)
+[What’s new in 1.6.2 / Что нового в 1.6.2](updates/release-notes.md)
 
 Changes / Изменения:
 - Editor and mosaic state survives switching modes / состояние обоих режимов сохраняется при переключении.
